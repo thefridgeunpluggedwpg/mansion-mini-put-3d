@@ -3,111 +3,122 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#152c24" />
+  <meta name="theme-color" content="#173B28" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>Mansion Mini Put 3D · BlackcardU</title>
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/png" href="./icons/icon-192.png" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <link rel="preload" href="./fonts/fraunces.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="./fonts/fredoka.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
   <canvas id="game-canvas"></canvas>
 
-  <!-- TITLE & CHARACTER SELECT OVERLAY -->
+  <!-- TITLE & CHARACTER SELECT (open-air: 3D scene stays visible) -->
   <div id="title-screen" class="overlay">
-    <header class="title-header">
-      <img src="./assets/blackcard-crest.png" alt="Blackcard University Crest" class="crest-logo" />
-      <div class="title-text-group">
-        <div class="eyebrow">BLACKCARDU · KINGSWAY ESTATE</div>
-        <h1>MANSION MINI PUT 3D</h1>
+    <header class="logo-lockup">
+      <div class="crest-coin"><img src="./assets/blackcard-crest.png" alt="Blackcard University Crest" /></div>
+      <div class="logo-words">
+        <div class="sub-ribbon"><span>BLACKCARDU · KINGSWAY</span></div>
+        <h1 class="logo-title"><span class="logo-line">MANSION</span><span class="logo-line">MINI PUT <em class="badge-3d">3D</em></span></h1>
       </div>
-      <span class="version-badge">v1.0.0 · LIVE</span>
     </header>
 
     <div class="title-spacer"></div>
 
-    <section class="char-panel glass-panel">
-      <div class="char-top-row">
-        <button id="btn-prev-char" class="icon-circle" aria-label="Previous character">‹</button>
-        <div class="char-info">
-          <div id="char-name" class="char-name">Penguin</div>
-          <div id="char-tagline" class="char-tagline">Classic Tuxedo Putter</div>
+    <section class="char-dock">
+      <div class="nameplate-row">
+        <button id="btn-prev-char" class="brass-arrow" aria-label="Previous character">
+          <svg viewBox="0 0 24 24" width="22" height="22"><path d="M15 4 7 12l8 8" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <div class="nameplate">
+          <div class="nameplate-inner">
+            <div id="char-name" class="char-name">Penguin</div>
+            <div id="char-tagline" class="char-tagline">Classic Tuxedo Putter</div>
+          </div>
         </div>
-        <button id="btn-next-char" class="icon-circle" aria-label="Next character">›</button>
+        <button id="btn-next-char" class="brass-arrow" aria-label="Next character">
+          <svg viewBox="0 0 24 24" width="22" height="22"><path d="m9 4 8 8-8 8" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
       </div>
 
-      <div id="char-pills" class="char-pills" role="tablist" aria-label="Characters"></div>
+      <div id="char-tokens" class="char-tokens" role="tablist" aria-label="Characters"></div>
 
       <div class="title-actions">
-        <button id="btn-play" class="btn-primary">PLAY 12 HOLES</button>
+        <button id="btn-play" class="gbtn gbtn-green gbtn-cta">
+          <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M6 3v18" stroke="#FBF5E6" stroke-width="2.6" stroke-linecap="round"/><path d="M7 4.2 18.5 8 7 11.8z" fill="#C8202E" stroke="#7A1019" stroke-width="1.2" stroke-linejoin="round"/></svg>
+          <span>TEE OFF</span>
+        </button>
         <div class="title-sub-actions">
-          <button id="btn-open-holes" class="btn-secondary">Holes</button>
-          <button id="btn-open-locker" class="btn-secondary">Locker ★ <span id="title-stars">0</span></button>
+          <button id="btn-open-holes" class="gbtn gbtn-ivory">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6 21V4" stroke="#173B28" stroke-width="2.4" stroke-linecap="round"/><path d="M7 5l10 3.2L7 11.4z" fill="#C8202E"/><path d="M3 21h8" stroke="#173B28" stroke-width="2.4" stroke-linecap="round"/></svg>
+            <span>HOLES</span>
+          </button>
+          <button id="btn-open-locker" class="gbtn gbtn-ivory">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m12 2.8 2.8 5.7 6.3.9-4.6 4.4 1.1 6.3L12 17.1l-5.6 3 1.1-6.3L2.9 9.4l6.3-.9z" fill="#E2A928" stroke="#8A6116" stroke-width="1.4" stroke-linejoin="round"/></svg>
+            <span>LOCKER <b id="title-stars">0</b></span>
+          </button>
         </div>
       </div>
     </section>
   </div>
 
-  <!-- IN-GAME MINIMAL HUD -->
+  <!-- IN-GAME HUD -->
   <div id="hud" class="hud hidden">
     <div class="hud-top">
-      <div class="hud-pill hole-pill">
-        <span id="hud-hole-num" class="hud-hole-num">HOLE 1/12</span>
-        <span id="hud-hole-name" class="hud-hole-name">Kingsway Front Walk</span>
+      <div class="tee-plaque">
+        <span id="hud-hole-num" class="tee-num">HOLE 1/12</span>
+        <span id="hud-hole-name" class="tee-name">Kingsway Front Walk</span>
       </div>
-      <div class="hud-stats">
-        <div class="stat-box">
-          <span class="stat-lbl">PAR</span>
-          <span id="hud-par" class="stat-val">2</span>
-        </div>
-        <div class="stat-box">
-          <span class="stat-lbl">SHOT</span>
-          <span id="hud-strokes" class="stat-val">0</span>
-        </div>
-        <div class="stat-box">
-          <span class="stat-lbl">TOT</span>
-          <span id="hud-total" class="stat-val">E</span>
-        </div>
+      <div class="scoreboard">
+        <div class="sb-cell"><span class="sb-lbl">PAR</span><span id="hud-par" class="sb-val">2</span></div>
+        <div class="sb-cell"><span class="sb-lbl">SHOT</span><span id="hud-strokes" class="sb-val">0</span></div>
+        <div class="sb-cell"><span class="sb-lbl">TOT</span><span id="hud-total" class="sb-val">E</span></div>
       </div>
     </div>
 
     <div class="hud-right-tools">
-      <button id="btn-cam" class="hud-icon-btn" title="Toggle Overview Camera" aria-label="Toggle Camera">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+      <button id="btn-cam" class="round-btn" title="Toggle Overview Camera" aria-label="Toggle Camera">
+        <svg viewBox="0 0 24 24" width="24" height="24"><path d="M1.8 12S5.4 5.2 12 5.2 22.2 12 22.2 12 18.6 18.8 12 18.8 1.8 12 1.8 12z" fill="#FBF5E6" stroke="#173B28" stroke-width="2.2" stroke-linejoin="round"/><circle cx="12" cy="12" r="3.4" fill="#173B28"/></svg>
       </button>
-      <button id="btn-reset" class="hud-icon-btn" title="Reset Ball" aria-label="Reset Shot">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+      <button id="btn-reset" class="round-btn" title="Reset Ball" aria-label="Reset Shot">
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#173B28" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.6-5.9L4 8.4"/><path d="M4 3.5v5h5"/></svg>
       </button>
-      <button id="btn-mute" class="hud-icon-btn" title="Sound" aria-label="Mute Sound">
-        <svg id="icon-sound-on" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a9 9 0 0 1 0 14"/></svg>
-        <svg id="icon-sound-off" class="hidden" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+      <button id="btn-mute" class="round-btn" title="Sound" aria-label="Mute Sound">
+        <svg id="icon-sound-on" viewBox="0 0 24 24" width="24" height="24"><path d="M3 9.5h3.6L11 5.5v13l-4.4-4H3z" fill="#173B28" stroke="#173B28" stroke-width="1.6" stroke-linejoin="round"/><path d="M14.5 8.6a4.6 4.6 0 0 1 0 6.8M17.5 5.8a8.6 8.6 0 0 1 0 12.4" fill="none" stroke="#173B28" stroke-width="2.4" stroke-linecap="round"/></svg>
+        <svg id="icon-sound-off" class="hidden" viewBox="0 0 24 24" width="24" height="24"><path d="M3 9.5h3.6L11 5.5v13l-4.4-4H3z" fill="#173B28" stroke="#173B28" stroke-width="1.6" stroke-linejoin="round"/><path d="m15 9.5 6 6m0-6-6 6" stroke="#C8202E" stroke-width="3" stroke-linecap="round"/></svg>
       </button>
-      <button id="btn-scorecard" class="hud-icon-btn" title="Scorecard & Menu" aria-label="Scorecard">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="4" y="3" width="16" height="18" rx="2"/><line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="12" x2="16" y2="12"/><line x1="8" y1="16" x2="13" y2="16"/></svg>
+      <button id="btn-scorecard" class="round-btn" title="Scorecard & Menu" aria-label="Scorecard">
+        <svg viewBox="0 0 24 24" width="24" height="24"><rect x="4.5" y="3" width="15" height="18" rx="2" fill="#FBF5E6" stroke="#173B28" stroke-width="2.2"/><path d="M8 8h8M8 12h8M8 16h5" stroke="#173B28" stroke-width="2.2" stroke-linecap="round"/></svg>
       </button>
     </div>
 
-    <!-- Floating Score Callout -->
-    <div id="callout" class="callout hidden">BIRDIE!</div>
+    <button id="btn-cancel-putt" class="cancel-putt hidden" aria-label="Cancel putt">✕</button>
+    <div id="callout" class="callout hidden"><span>BIRDIE!</span></div>
 
-    <!-- Bottom Aim Power / Hint -->
     <div class="hud-bottom">
-      <div id="power-wrap" class="power-wrap hidden">
-        <div class="power-bar-bg">
-          <div id="power-bar-fill" class="power-bar-fill"></div>
+      <div id="power-wrap" class="power-gauge hidden">
+        <div class="gauge-track">
+          <div id="power-bar-fill" class="gauge-fill"></div>
+          <i class="tick" style="left:25%"></i><i class="tick" style="left:50%"></i><i class="tick" style="left:75%"></i>
         </div>
-        <span id="power-label" class="power-label">0%</span>
+        <div class="gauge-readout"><span id="power-label">0%</span></div>
       </div>
-      <div id="aim-hint" class="aim-hint">Drag back anywhere to aim &amp; putt</div>
+      <div id="aim-hint" class="aim-hint"><span>Drag back from the ball to aim &amp; putt</span></div>
     </div>
   </div>
 
-  <!-- HOLE COMPLETE MODAL -->
+  <!-- HOLE COMPLETE: arcade ribbon banner -->
   <div id="hole-complete-modal" class="modal hidden">
-    <div class="modal-card glass-panel compact-card">
-      <div id="hc-badge" class="hc-badge">BIRDIE!</div>
+    <div class="banner-card compact-card">
+      <div class="ribbon">
+        <i class="ribbon-tail left"></i>
+        <div id="hc-badge" class="ribbon-text">BIRDIE!</div>
+        <i class="ribbon-tail right"></i>
+      </div>
       <div id="hc-hole-title" class="hc-subtitle">Hole 1 · Kingsway Front Walk</div>
       <div id="hc-stars" class="hc-stars">★★★</div>
       <div class="hc-grid">
@@ -116,27 +127,35 @@
         <div class="hc-stat"><span>Round</span><strong id="hc-total">E</strong></div>
       </div>
       <div class="modal-actions">
-        <button id="btn-next-hole" class="btn-primary">NEXT HOLE →</button>
-        <button id="btn-replay-hole" class="btn-secondary">Replay</button>
+        <button id="btn-next-hole" class="gbtn gbtn-green">NEXT HOLE →</button>
+        <button id="btn-replay-hole" class="gbtn gbtn-ivory">REPLAY</button>
       </div>
     </div>
   </div>
 
-  <!-- 12-HOLE SCORECARD & HOLE SELECT MODAL -->
+  <!-- 12-HOLE PAPER SCORECARD -->
   <div id="scorecard-modal" class="modal hidden">
-    <div class="modal-card glass-panel wide-card">
-      <div class="modal-head">
-        <div class="modal-head-left">
-          <img src="./assets/blackcard-crest.png" alt="" class="mini-crest" />
-          <div>
-            <h2 id="sc-title">12-Hole Scorecard</h2>
-            <div id="sc-sub" class="modal-sub">Kingsway Mansion Estate · Par 37</div>
-          </div>
+    <div class="paper-card wide-card">
+      <div class="paper-head">
+        <img src="./assets/blackcard-crest.png" alt="" class="mini-crest" />
+        <div class="paper-head-text">
+          <h2 id="sc-title">12-Hole Scorecard</h2>
+          <div id="sc-sub" class="paper-sub">Kingsway Mansion Estate · Par 37</div>
         </div>
-        <button id="btn-close-sc" class="icon-circle small" aria-label="Close">✕</button>
+        <button id="btn-close-sc" class="round-btn small" aria-label="Close">✕</button>
       </div>
 
+      <div class="sc-cols-head" aria-hidden="true">
+        <span>HOLE</span><span>PAR</span><span>SCORE</span><span>BEST</span>
+        <span>HOLE</span><span>PAR</span><span>SCORE</span><span>BEST</span>
+      </div>
       <div id="sc-grid" class="sc-grid"></div>
+
+      <div class="sc-legend" aria-hidden="true">
+        <span><i class="mk mk-eagle"></i>Eagle / Ace</span>
+        <span><i class="mk mk-birdie"></i>Birdie</span>
+        <span><i class="mk mk-bogey"></i>Bogey+</span>
+      </div>
 
       <div class="sc-summary">
         <div><span>Round Total</span><strong id="sc-round-total">—</strong></div>
@@ -145,21 +164,23 @@
       </div>
 
       <div class="modal-actions">
-        <button id="btn-new-round" class="btn-primary">NEW 12-HOLE ROUND</button>
-        <button id="btn-back-title" class="btn-secondary">Character Select</button>
+        <button id="btn-new-round" class="gbtn gbtn-green">NEW 12-HOLE ROUND</button>
+        <button id="btn-back-title" class="gbtn gbtn-ivory">CHARACTER SELECT</button>
       </div>
+      <div class="paper-footer">Mansion Mini Put 3D · v1.1.0 · Hammer and Pixel Studios</div>
     </div>
   </div>
 
-  <!-- COSMETIC LOCKER & PRIVACY MODAL -->
+  <!-- COSMETIC LOCKER -->
   <div id="locker-modal" class="modal hidden">
-    <div class="modal-card glass-panel wide-card">
-      <div class="modal-head">
-        <div>
+    <div class="paper-card wide-card">
+      <div class="paper-head">
+        <img src="./assets/blackcard-crest.png" alt="" class="mini-crest" />
+        <div class="paper-head-text">
           <h2>Estate Locker</h2>
-          <div class="modal-sub">Earn ★ by shooting Par, Birdie, or Hole-in-One · <strong id="locker-stars">★ 0</strong></div>
+          <div class="paper-sub">Earn ★ by scoring Par or better · <strong id="locker-stars">★ 0</strong></div>
         </div>
-        <button id="btn-close-locker" class="icon-circle small" aria-label="Close">✕</button>
+        <button id="btn-close-locker" class="round-btn small" aria-label="Close">✕</button>
       </div>
 
       <div class="locker-section">
@@ -175,6 +196,7 @@
       <div class="privacy-note">
         <strong>Hammer and Pixel Studios</strong> · All scores &amp; unlocks stay locally on your device. Zero personal data is sent to any server.
       </div>
+      <div class="paper-footer">v1.1.0</div>
     </div>
   </div>
 

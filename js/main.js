@@ -53,6 +53,7 @@ let roundScores = new Array(HOLES.length).fill(null);
 let cameraMode = "follow"; // "follow" | "overview"
 let cameraYaw = 0;
 let cameraOrbitOffset = 0;
+let cameraPitch = 0;
 let elapsed = 0;
 
 const ball = {
@@ -84,7 +85,7 @@ const titleScreen = document.getElementById("title-screen");
 const hud = document.getElementById("hud");
 const charNameEl = document.getElementById("char-name");
 const charTaglineEl = document.getElementById("char-tagline");
-const charPillsEl = document.getElementById("char-pills");
+const charPillsEl = document.getElementById("char-tokens");
 const titleStarsEl = document.getElementById("title-stars");
 
 const hudHoleNum = document.getElementById("hud-hole-num");
@@ -229,6 +230,22 @@ powerRing.rotation.x = -Math.PI / 2;
 powerRing.visible = false;
 scene.add(powerRing);
 
+// Subtle pulsing "grab here to putt" target ring around the ball
+const readyRing = new THREE.Mesh(
+  new THREE.RingGeometry(0.40, 0.50, 36),
+  new THREE.MeshBasicMaterial({ color: 0xfff1be, side: THREE.DoubleSide, transparent: true, opacity: 0.85, depthWrite: false })
+);
+readyRing.rotation.x = -Math.PI / 2;
+readyRing.visible = false;
+scene.add(readyRing);
+const readyRing2 = new THREE.Mesh(
+  new THREE.RingGeometry(0.52, 0.58, 36),
+  new THREE.MeshBasicMaterial({ color: 0xc99a3b, side: THREE.DoubleSide, transparent: true, opacity: 0.6, depthWrite: false })
+);
+readyRing2.rotation.x = -Math.PI / 2;
+readyRing2.visible = false;
+scene.add(readyRing2);
+
 // Confetti burst particles
 const confettiParticles = [];
 const confettiGeo = new THREE.BoxGeometry(0.11, 0.04, 0.16);
@@ -366,7 +383,7 @@ function refreshShowcaseCharacter() {
   const meta = getCharacterMeta(save.characterId);
   charNameEl.textContent = meta.name;
   charTaglineEl.textContent = meta.tagline;
-  document.querySelectorAll(".char-pill").forEach((el) => {
+  document.querySelectorAll(".char-token").forEach((el) => {
     el.classList.toggle("active", el.dataset.id === save.characterId);
   });
 }
@@ -639,8 +656,14 @@ function loadHole(idx) {
 
   // 8. Selected Character standing beside the tee!
   activePlayerMesh = buildCharacterMesh(save.characterId, save.putterId);
-  activePlayerMesh.position.set(hole.start[0] - 0.95, startY, hole.start[1] + 0.35);
-  activePlayerMesh.rotation.y = Math.PI * 0.45;
+  {
+    const ddx = hole.cup[0] - hole.start[0];
+    const ddz = hole.cup[1] - hole.start[1];
+    const dl = Math.hypot(ddx, ddz) || 1;
+    golfer.side = 1;
+    golfer.hop = 0;
+    placeCharacterBesideBall(ddx / dl, ddz / dl, true);
+  }
   activePlayerMesh.scale.setScalar(0.88);
   holeGroup.add(activePlayerMesh);
 
@@ -718,6 +741,115 @@ function updateAimVisuals() {
   powerLabel.textContent = pct + "%";
 }
 
+// Golfer stands beside the ball and follows it to every new lie
+const golfer = { tx: 0, tz: 0, side: 1, faceX: 0, faceZ: -1, hop: 0, moving: false };
+
+function segDist(px, pz, x1, z1, x2, z2) {
+  const dx = x2 - x1, dz = z2 - z1;
+  const l2 = dx * dx + dz * dz;
+  const t = l2 < 1e-8 ? 0 : Math.max(0, Math.min(1, ((px - x1) * dx + (pz - z1) * dz) / l2));
+  return Math.hypot(px - (x1 + t * dx), pz - (z1 + t * dz));
+}
+
+function golferSpotScore(hole, x, z) {
+  const surf = sampleSurface(hole, x, z);
+  if (!surf.onCourse) return -10;
+  let clear = 9;
+  for (const w of hole.walls) clear = Math.min(clear, segDist(x, z, w[0], w[1], w[2], w[3]));
+  for (const b of hole.bumpers) clear = Math.min(clear, Math.hypot(x - b.x, z - b.z) - b.r);
+  for (const m of hole.movers) {
+    const r = getMoverRect(m, elapsed);
+    const cx = Math.max(r.cx - r.hw, Math.min(x, r.cx + r.hw));
+    const cz = Math.max(r.cz - r.hd, Math.min(z, r.cz + r.hd));
+    clear = Math.min(clear, Math.hypot(x - cx, z - cz) - Math.hypot(r.hw, r.hd) * 0 + 0);
+    if (Math.abs(x - r.cx) < r.hw && Math.abs(z - r.cz) < r.hd) clear = Math.min(clear, 0);
+  }
+  clear = Math.min(clear, Math.hypot(x - hole.cup[0], z - hole.cup[1]));
+  return clear;
+}
+
+function placeCharacterBesideBall(dirX, dirZ, instant) {
+  if (!activePlayerMesh) return;
+  const hole = HOLES[holeIndex];
+  const dl = Math.hypot(dirX, dirZ) || 1;
+  const fx = dirX / dl, fz = dirZ / dl;
+  // perpendicular offsets
+  const px = -fz, pz = fx;
+  let best = null;
+  for (const side of [golfer.side, -golfer.side]) {
+    for (const off of [0.62, 0.56, 0.72]) {
+      // slightly behind the ball so the putter reaches it
+      const x = ball.x + px * side * off - fx * 0.12;
+      const z = ball.z + pz * side * off - fz * 0.12;
+      const score = golferSpotScore(hole, x, z);
+      const bias = side === golfer.side ? 0.08 : 0;
+      if (!best || score + bias > best.score) best = { x, z, side, score: score + bias };
+      if (score >= 0.5) break;
+    }
+    if (best && best.score >= 0.5) break;
+  }
+  golfer.side = best.side;
+  golfer.tx = best.x;
+  golfer.tz = best.z;
+  golfer.faceX = fx;
+  golfer.faceZ = fz;
+  if (instant) {
+    activePlayerMesh.position.set(best.x, sampleSurface(hole, best.x, best.z).y, best.z);
+    activePlayerMesh.rotation.y = Math.atan2(ball.x - best.x, ball.z - best.z) + Math.PI * 0.0;
+    // putter is on the character's +x side; face so the body lines up along the shot
+    activePlayerMesh.rotation.y = Math.atan2(fx, fz) - Math.PI / 2 * (best.side > 0 ? 1 : -1) + (best.side > 0 ? 0 : 0);
+    activePlayerMesh.rotation.y = facingForSide(best, fx, fz);
+  }
+}
+
+function facingForSide(spot, fx, fz) {
+  // Turn the character so it looks at the ball (perpendicular to the shot line)
+  return Math.atan2(ball.x - spot.x, ball.z - spot.z);
+}
+
+function updateGolfer(dt, hole) {
+  if (!activePlayerMesh) return;
+  const m = activePlayerMesh;
+  if (ball.sunk) {
+    ball.sunkTimer += dt;
+    const gy = sampleSurface(hole, m.position.x, m.position.z).y;
+    m.position.y = gy + Math.abs(Math.sin(ball.sunkTimer * 7.5)) * 0.65;
+    m.rotation.y += dt * 6.5;
+    return;
+  }
+  const dx = golfer.tx - m.position.x;
+  const dz = golfer.tz - m.position.z;
+  const dist = Math.hypot(dx, dz);
+  const walking = dist > 0.02 && !ball.moving;
+  if (dist > 0.001) {
+    const k = 1 - Math.exp(-(walking ? 7.5 : 14) * dt);
+    m.position.x += dx * k;
+    m.position.z += dz * k;
+  }
+  const gy = sampleSurface(hole, m.position.x, m.position.z);
+  const baseY = gy.onCourse ? gy.y : ball.y;
+  m.position.y = baseY + (walking ? Math.abs(Math.sin(elapsed * 11)) * 0.07 : 0);
+
+  let targetYaw;
+  if (walking && dist > 0.12) {
+    targetYaw = Math.atan2(dx, dz);
+  } else {
+    targetYaw = Math.atan2(ball.x - m.position.x, ball.z - m.position.z);
+  }
+  let diff = targetYaw - m.rotation.y;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  m.rotation.y += diff * (1 - Math.exp(-12 * dt));
+
+  if (m.userData.swingTimer > 0) {
+    m.userData.swingTimer = Math.max(0, m.userData.swingTimer - dt);
+    const sw = Math.sin((m.userData.swingTimer / 0.28) * Math.PI);
+    if (m.userData.putter) m.userData.putter.rotation.x = -sw * 0.85;
+  } else if (m.userData.putter) {
+    m.userData.putter.rotation.x = 0;
+  }
+}
+
 function executeShot(dirX, dirZ, power) {
   if (ball.moving || ball.sunk || power < 0.05) return;
   ball.safeX = ball.x;
@@ -736,10 +868,58 @@ function executeShot(dirX, dirZ, power) {
   }
 }
 
-// --- POINTER CONTROLS (One-Thumb Drag-Back Slingshot + Upper-Area Orbit Peek) ---
+// --- POINTER CONTROLS ---
+// Touch near the ball = drag-back slingshot putt. Touch anywhere else = free camera orbit.
+const PUTT_GRAB_RADIUS = 95;   // px around the ball's screen position
+const CANCEL_RADIUS = 42;      // px: drag back this close to the ball = release to cancel
+const btnCancelPutt = document.getElementById("btn-cancel-putt");
+aim.cancelling = false;
+aim.orbitLastX = 0;
+aim.orbitLastY = 0;
+
+const _projV = new THREE.Vector3();
+function ballScreenPos() {
+  _projV.set(ball.x, ball.y + BALL_RADIUS, ball.z).project(camera);
+  return {
+    x: (_projV.x * 0.5 + 0.5) * window.innerWidth,
+    y: (-_projV.y * 0.5 + 0.5) * window.innerHeight,
+    visible: _projV.z < 1,
+  };
+}
+
+function setCancelling(on) {
+  aim.cancelling = on;
+  powerWrap.classList.toggle("cancelling", on);
+  if (on) {
+    powerLabel.textContent = "CANCEL";
+    aimDotMeshes.forEach((m) => (m.visible = false));
+    powerRing.material.color.setHex(0xc8202e);
+  }
+}
+
+function cancelPutt() {
+  aim.active = false;
+  aim.orbiting = false;
+  aim.pointerId = null;
+  aim.power = 0;
+  setCancelling(false);
+  hideAimVisuals();
+  btnCancelPutt.classList.add("hidden");
+  aimHint.classList.remove("hidden");
+  powerLabel.textContent = "0%";
+}
+
+btnCancelPutt.addEventListener("pointerdown", (e) => { e.stopPropagation(); });
+btnCancelPutt.addEventListener("click", (e) => {
+  e.stopPropagation();
+  sound.uiClick();
+  cancelPutt();
+});
+
 canvas.addEventListener("pointerdown", (e) => {
   if (mode !== "playing") return;
   if (!hcModal.classList.contains("hidden") || !scModal.classList.contains("hidden") || !lockerModal.classList.contains("hidden")) return;
+  if (aim.pointerId !== null) return; // ignore extra fingers mid-drag
 
   canvas.setPointerCapture(e.pointerId);
   aim.pointerId = e.pointerId;
@@ -747,52 +927,69 @@ canvas.addEventListener("pointerdown", (e) => {
   aim.startY = e.clientY;
   aim.curX = e.clientX;
   aim.curY = e.clientY;
+  aim.orbitLastX = e.clientX;
+  aim.orbitLastY = e.clientY;
+  aim.cancelling = false;
 
-  // Upper 22% of screen or right-click -> gentle orbit peek without shooting
-  if (e.button === 2 || e.clientY < window.innerHeight * 0.22 || ball.moving || cameraMode === "overview") {
-    aim.orbiting = true;
-    aim.active = false;
-  } else {
+  const bp = ballScreenPos();
+  const nearBall = bp.visible && Math.hypot(e.clientX - bp.x, e.clientY - bp.y) <= PUTT_GRAB_RADIUS;
+  const canPutt = nearBall && e.button !== 2 && !ball.moving && !ball.sunk && cameraMode === "follow";
+  if (canPutt) {
     aim.active = true;
     aim.orbiting = false;
     aim.power = 0;
+    btnCancelPutt.classList.remove("hidden");
+  } else {
+    aim.orbiting = true;
+    aim.active = false;
   }
 });
 
 canvas.addEventListener("pointermove", (e) => {
   if (aim.pointerId !== e.pointerId) return;
-  const dx = e.clientX - aim.curX;
-  aim.curX = e.clientX;
-  aim.curY = e.clientY;
 
   if (aim.orbiting) {
-    cameraOrbitOffset -= dx * 0.008;
+    const dx = e.clientX - aim.orbitLastX;
+    const dy = e.clientY - aim.orbitLastY;
+    aim.orbitLastX = e.clientX;
+    aim.orbitLastY = e.clientY;
+    cameraOrbitOffset -= dx * 0.0085;
+    cameraPitch = Math.max(-0.28, Math.min(0.55, cameraPitch + dy * 0.0045));
     return;
   }
 
+  aim.curX = e.clientX;
+  aim.curY = e.clientY;
+
   if (aim.active && !ball.moving && !ball.sunk) {
-    // Drag-back slingshot: pulling DOWN & LEFT aims UP & RIGHT relative to camera view!
-    const pullX = aim.startX - e.clientX;
-    const pullY = aim.startY - e.clientY;
-    const pullLen = Math.hypot(pullX, pullY);
+    const pullLen = Math.hypot(aim.startX - e.clientX, aim.startY - e.clientY);
     const maxPull = Math.min(185, window.innerHeight * 0.25);
     const normPower = Math.min(1, pullLen / maxPull);
+    const bp = ballScreenPos();
+    const backNearBall = Math.hypot(e.clientX - bp.x, e.clientY - bp.y) <= CANCEL_RADIUS;
 
-    if (pullLen < 12) {
+    if (pullLen < 14 || backNearBall) {
       aim.power = 0;
-      hideAimVisuals();
+      if (pullLen >= 14 || aim.cancelling || backNearBall) {
+        // dragged out and came back: show release-to-cancel
+        setCancelling(true);
+        powerWrap.classList.remove("hidden");
+        aimHint.classList.add("hidden");
+        powerFill.style.width = "0%";
+        powerRing.position.set(ball.x, ball.y + 0.04, ball.z);
+        powerRing.visible = true;
+      } else {
+        hideAimVisuals();
+      }
       return;
     }
 
-    // Map screen pull vector into world XZ using camera forward/right vectors
     const camFwd = new THREE.Vector3();
     camera.getWorldDirection(camFwd);
     camFwd.y = 0;
     camFwd.normalize();
     const camRight = new THREE.Vector3().crossVectors(camFwd, new THREE.Vector3(0, 1, 0)).normalize();
 
-    // pullY > 0 means dragged UP? Wait: startY - curY < 0 when dragging DOWN (pulling back)!
-    // So forward aim = (curY - startY) along camFwd, and (startX - curX) along camRight!
     const fwdAmt = e.clientY - aim.startY;
     const rightAmt = aim.startX - e.clientX;
     const worldDir = new THREE.Vector3()
@@ -803,22 +1000,20 @@ canvas.addEventListener("pointermove", (e) => {
       aim.dirX = worldDir.x;
       aim.dirZ = worldDir.z;
       aim.power = normPower;
+      if (aim.cancelling) setCancelling(false);
       updateAimVisuals();
+      // line the golfer up with the shot
+      placeCharacterBesideBall(aim.dirX, aim.dirZ, false);
     }
   }
 });
 
 function releasePointer(e) {
   if (aim.pointerId !== e.pointerId) return;
-  if (aim.active && aim.power >= 0.05 && !ball.moving && !ball.sunk) {
+  if (aim.active && !aim.cancelling && aim.power >= 0.05 && !ball.moving && !ball.sunk) {
     executeShot(aim.dirX, aim.dirZ, aim.power);
-  } else {
-    hideAimVisuals();
   }
-  aim.active = false;
-  aim.orbiting = false;
-  aim.pointerId = null;
-  aim.power = 0;
+  cancelPutt();
 }
 
 canvas.addEventListener("pointerup", releasePointer);
@@ -840,29 +1035,96 @@ function snapCameraToBall() {
   camera.lookAt(ball.x - Math.sin(yaw) * 3.5, ball.y + 0.4, ball.z - Math.cos(yaw) * 3.5);
 }
 
+// Title screen: fit the character + pedestal fully inside the open window
+// between the logo lockup (top) and the character dock (bottom).
+const _tb = new THREE.Box3();
+const _tv = new THREE.Vector3();
+let titleViewShift = 0;
+function updateTitleCamera() {
+  const a = Math.sin(elapsed * 0.22) * 0.10;
+  const W = window.innerWidth, H = window.innerHeight;
+  const portrait = H >= W;
+  const dist = portrait ? 8.6 : 7.2;
+  camera.clearViewOffset();
+  camera.position.set(Math.sin(a) * dist, 2.9, Math.cos(a) * dist);
+  camera.lookAt(0, 1.25, 0);
+  camera.updateMatrixWorld(true);
+
+  const logo = document.querySelector(".logo-lockup");
+  const dock = document.querySelector(".char-dock");
+  if (!logo || !dock || !showcaseCharMesh) return;
+  const topLimit = logo.getBoundingClientRect().bottom + 14;
+  const botLimit = dock.getBoundingClientRect().top - 12;
+  if (botLimit - topLimit < 80) return;
+
+  // Measure projected vertical extent of pedestal + character (character rotates, so use a radius)
+  _tb.setFromObject(showcaseGroup);
+  const pts = [];
+  const R = 1.05; // horizontal radius covering character + putter while rotating
+  for (const y of [-0.02, 0.24, 2.35]) {
+    for (let i = 0; i < 12; i++) {
+      const t = (i / 12) * Math.PI * 2;
+      pts.push([Math.cos(t) * R, y, Math.sin(t) * R]);
+    }
+  }
+  // include tall hats / crown
+  pts.push([0, 2.5, 0]);
+  let minY = Infinity, maxY = -Infinity;
+  for (const p of pts) {
+    _tv.set(p[0], p[1], p[2]).project(camera);
+    const sy = (-_tv.y * 0.5 + 0.5) * H;
+    minY = Math.min(minY, sy);
+    maxY = Math.max(maxY, sy);
+  }
+  const want = (topLimit + botLimit) / 2;
+  const have = (minY + maxY) / 2;
+  // shift the rendered image so the subject centers in the open window
+  const shift = want - have; // px downwards
+  if (Math.abs(shift) > 0.5) {
+    camera.setViewOffset(W, H, 0, -shift, W, H);
+  }
+  titleViewShift = shift;
+}
+
+function holeBounds(hole) {
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (const sf of hole.surfaces) {
+    minX = Math.min(minX, sf.x - sf.w / 2);
+    maxX = Math.max(maxX, sf.x + sf.w / 2);
+    minZ = Math.min(minZ, sf.z - sf.d / 2);
+    maxZ = Math.max(maxZ, sf.z + sf.d / 2);
+  }
+  return { minX, maxX, minZ, maxZ, cx: (minX + maxX) / 2, cz: (minZ + maxZ) / 2 };
+}
+
 function updateCamera(dt) {
   if (mode === "title") {
-    const a = Math.sin(elapsed * 0.22) * 0.14;
-    camera.position.set(Math.sin(a) * 6.4, 2.75, Math.cos(a) * 6.4);
-    camera.lookAt(0, 1.65, -4.5);
+    updateTitleCamera();
     return;
   }
+  if (camera.view && camera.view.enabled) camera.clearViewOffset();
 
   const hole = HOLES[holeIndex];
   if (cameraMode === "overview") {
-    const midX = (hole.start[0] + hole.cup[0]) * 0.5;
-    const midZ = (hole.start[1] + hole.cup[1]) * 0.5;
+    const bb = holeBounds(hole);
+    const spanX = bb.maxX - bb.minX + 2.2;
+    const spanZ = bb.maxZ - bb.minZ + 2.2;
+    const vFov = THREE.MathUtils.degToRad(camera.fov);
+    const hFov = 2 * Math.atan(Math.tan(vFov / 2) * camera.aspect);
+    const need = Math.max(spanZ / 2 / Math.tan(vFov / 2), spanX / 2 / Math.tan(hFov / 2)) * 1.08;
     const a = cameraOrbitOffset;
-    camTargetPos.set(midX + Math.sin(a) * 14, 21.5, midZ + Math.cos(a) * 14 + 4);
-    camTargetLook.set(midX, 0.5, midZ - 2.0);
+    // steep top-down view, slightly tilted so the mansion behind stays in frame
+    camTargetPos.set(bb.cx + Math.sin(a) * need * 0.30, need * 0.95, bb.cz + Math.cos(a) * need * 0.30);
+    camTargetLook.set(bb.cx, 0, bb.cz);
   } else {
     const yaw = cameraYaw + cameraOrbitOffset;
     const dist = ball.moving ? 9.0 : 7.8;
-    const height = ball.moving ? 7.2 : 6.1;
+    const height = (ball.moving ? 7.2 : 6.1) + cameraPitch * 9.0;
+    const d = dist * (1 - cameraPitch * 0.35);
     camTargetPos.set(
-      ball.x + Math.sin(yaw) * dist,
-      ball.y + height,
-      ball.z + Math.cos(yaw) * dist
+      ball.x + Math.sin(yaw) * d,
+      ball.y + Math.max(2.2, height),
+      ball.z + Math.cos(yaw) * d
     );
     camTargetLook.set(
       ball.x - Math.sin(yaw) * 3.8,
@@ -926,13 +1188,26 @@ function onBallSunk() {
 }
 
 // --- MODALS & UI BINDINGS ---
+const CHAR_EMBLEMS = {
+  "penguin": '<svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="20" fill="#bfe3f5"/><ellipse cx="20" cy="23" rx="10" ry="12" fill="#161a22"/><ellipse cx="20" cy="25" rx="6.2" ry="8.4" fill="#fbf7ee"/><circle cx="20" cy="12.5" r="6.6" fill="#161a22"/><ellipse cx="17.4" cy="13" rx="2.2" ry="2.6" fill="#fbf7ee"/><ellipse cx="22.6" cy="13" rx="2.2" ry="2.6" fill="#fbf7ee"/><circle cx="17.8" cy="12.8" r="1" fill="#111"/><circle cx="22.2" cy="12.8" r="1" fill="#111"/><path d="M17.6 15.2 22.4 15.2 20 18z" fill="#f28c28"/><path d="M16.5 19.5h7l-3.5 2.4z" fill="#c8202e"/><ellipse cx="15.5" cy="35" rx="3.6" ry="1.6" fill="#f28c28"/><ellipse cx="24.5" cy="35" rx="3.6" ry="1.6" fill="#f28c28"/></svg>',
+  "cool-penguin": '<svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="20" fill="#9fd8ee"/><ellipse cx="20" cy="23" rx="10" ry="12" fill="#11151c"/><ellipse cx="20" cy="25.5" rx="6.2" ry="8" fill="#fbf7ee"/><circle cx="20" cy="12.5" r="6.6" fill="#11151c"/><path d="M12.6 11.2h6.2v3.6c0 1.2-1 2-2.8 2s-3.4-.8-3.4-2z" fill="#0b0d12" stroke="#2b3340" stroke-width="0.6"/><path d="M21.2 11.2h6.2v3.6c0 1.2-1 2-3.4 2s-2.8-.8-2.8-2z" fill="#0b0d12" stroke="#2b3340" stroke-width="0.6"/><path d="M18.8 12h2.4" stroke="#0b0d12" stroke-width="1.4"/><path d="M13.6 12.2l2 .2" stroke="#7fd3f0" stroke-width="0.9" stroke-linecap="round"/><path d="M22.2 12.2l2 .2" stroke="#7fd3f0" stroke-width="0.9" stroke-linecap="round"/><path d="M17.6 16.2 22.4 16.2 20 18.8z" fill="#f28c28"/><path d="M16.5 20h7l-3.5 2.4z" fill="#14b8c8"/><ellipse cx="15.5" cy="35" rx="3.6" ry="1.6" fill="#f28c28"/><ellipse cx="24.5" cy="35" rx="3.6" ry="1.6" fill="#f28c28"/></svg>',
+  "vampire": '<svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="20" fill="#5a1620"/><path d="M6 34c1-10 5-15 9-17h10c4 2 8 7 9 17z" fill="#14141a"/><path d="M12 22l8 12 8-12-3 0-5 6-5-6z" fill="#b3162a"/><path d="M13 9.5c0-4 3-6 7-6s7 2 7 6l-.6 6.5c-.6 4-3 6.5-6.4 6.5s-5.8-2.5-6.4-6.5z" fill="#e9e6e1"/><path d="M12.6 10.5c-.4-5 3.4-7.5 7.4-7.5s7.8 2.5 7.4 7.5c-1.6-2-3.2-2.6-4.6-1.6l-2.8 2.4-2.8-2.4c-1.4-1-3-.4-4.6 1.6z" fill="#0d0d12"/><ellipse cx="17" cy="13" rx="1.3" ry="1.1" fill="#d81f2f"/><ellipse cx="23" cy="13" rx="1.3" ry="1.1" fill="#d81f2f"/><path d="M17.4 18h5.2l-.8 1.4h-3.6z" fill="#7a1a24"/><path d="M18 19.2l.7 2.2.7-2.2zM20.6 19.2l.7 2.2.7-2.2z" fill="#fff"/></svg>',
+  "johnny": '<svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="20" fill="#f3c98b"/><path d="M8 37c1-8 5-12 12-12s11 4 12 12z" fill="#6b7280"/><circle cx="20" cy="18" r="7.4" fill="#e6b89c"/><path d="M12.5 16.2h15v3.4c0 1.4-1.6 2.2-3.6 2.2h-7.8c-2 0-3.6-.8-3.6-2.2z" fill="#1493d6" stroke="#0f172a" stroke-width="0.8"/><path d="M6 13.5c3-.4 5.5-1.4 6.6-3.2 1-3.6 3.4-5.4 7.4-5.4s6.4 1.8 7.4 5.4c1.1 1.8 3.6 2.8 6.6 3.2-2.6 2-25.4 2-28 0z" fill="#d4242c" stroke="#7a1019" stroke-width="0.8"/><path d="M12.8 11.2c2 .8 12.4.8 14.4 0" stroke="#1f2937" stroke-width="1.6"/><path d="M30 38 33.5 23" stroke="#a16207" stroke-width="2.4" stroke-linecap="round"/><path d="M30.4 23.6 37 21.6l.8 2.8-6.4 2z" fill="#9ca3af" stroke="#4b5563" stroke-width="0.7"/></svg>',
+  "piledriver": '<svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="20" fill="#f1d36b"/><path d="M5 38c1-9 6-13 15-13s14 4 15 13z" fill="#1c1c22"/><path d="M9 31h22v4.4H9z" fill="#e2b32a" stroke="#8a6116" stroke-width="0.8"/><rect x="16.5" y="30" width="7" height="6.4" rx="1" fill="#f6d55c" stroke="#8a6116" stroke-width="0.8"/><circle cx="20" cy="17" r="7.6" fill="#dca984"/><path d="M12.4 14.2c.6-5 3.6-7.6 7.6-7.6s7 2.6 7.6 7.6c-3-1.4-12.2-1.4-15.2 0z" fill="#d4242c"/><path d="M27.4 12.6l5 1.4-4.4 2.2z" fill="#d4242c"/><path d="M12.8 15h14.4v3.4c0 1.3-1.6 2.1-3.6 2.1h-7.2c-2 0-3.6-.8-3.6-2.1z" fill="#0b0d12"/><path d="M14.6 22.6c2.4-1.6 4-.4 5.4.4 1.4-.8 3-2 5.4-.4-1.4 1.6-3.4 1.2-5.4.6-2 .6-4 1-5.4-.6z" fill="#27272a"/></svg>',
+  "turtle": '<svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="20" fill="#bfe3c0"/><path d="M7 38c.6-9 5.4-13.5 13-13.5S32.4 29 33 38z" fill="#1e293b"/><path d="M17 25.5h6l-1 12.5h-4z" fill="#f8fafc"/><path d="M19 27h2l.8 3-1.8 1.4L18.2 30z" fill="#c8202e"/><path d="M19.6 30.6h.8l.6 6.4h-2z" fill="#c8202e"/><circle cx="20" cy="16.5" r="8" fill="#5b8a1f"/><ellipse cx="20" cy="19" rx="4.6" ry="3" fill="#7aa82f"/><circle cx="16.8" cy="15" r="2.2" fill="#fff"/><circle cx="23.2" cy="15" r="2.2" fill="#fff"/><circle cx="17.1" cy="15.2" r="1.1" fill="#111"/><circle cx="23.5" cy="15.2" r="1.1" fill="#111"/><path d="M18 20.4c1.2.8 2.8.8 4 0" stroke="#2f4a10" stroke-width="0.9" fill="none" stroke-linecap="round"/></svg>',
+  "lyin-ryan": '<svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="20" fill="#f6c97a"/><path d="M8 38c1-8 5-12 12-12s11 4 12 12z" fill="#d99b43"/><circle cx="20" cy="29.5" r="2.4" fill="#facc15" stroke="#8a6116" stroke-width="0.7"/><path d="M20 5.5c2.4 0 3.6 1.4 5.4 1.2 1.8 1.6 3.4 1.6 4.4 3.6 1.8.8 2.4 2.8 1.8 4.6 1.2 1.8.6 3.8-.8 4.8.2 2.4-1.2 4-3 4.6-.8 2-2.8 3-4.6 2.8-1.8 1-3.8.6-5-.6-2 .2-3.8-1-4.2-2.8-1.8-.8-2.8-2.6-2.2-4.6-1.2-1.6-.8-3.8.8-5-.2-2.2 1.2-3.8 3-4.2.8-2 2.6-3 4.4-2.8z" fill="#9a5a0c"/><circle cx="20" cy="18" r="7.2" fill="#e0a64e"/><ellipse cx="20" cy="20.6" rx="4" ry="2.8" fill="#f3d39b"/><ellipse cx="20" cy="19.2" rx="1.8" ry="1.2" fill="#3f2314"/><circle cx="17.2" cy="16.4" r="1.2" fill="#1c1917"/><circle cx="22.8" cy="16.4" r="1.2" fill="#1c1917"/><path d="M13.6 8.6 15 4.4l2.6 2.4L20 3.2l2.4 3.6L25 4.4l1.4 4.2z" fill="#facc15" stroke="#8a6116" stroke-width="0.8" stroke-linejoin="round"/></svg>',
+};
+
 function renderCharPills() {
   charPillsEl.innerHTML = "";
   for (const c of CHARACTERS) {
     const b = document.createElement("button");
-    b.className = "char-pill" + (c.id === save.characterId ? " active" : "");
+    b.className = "char-token" + (c.id === save.characterId ? " active" : "");
     b.dataset.id = c.id;
-    b.textContent = c.name.replace("Stefan Aarnio", "Vampire").replace("Carpenter ", "").replace("The Lyin' ", "Lyin' ");
+    b.setAttribute("role", "tab");
+    b.setAttribute("aria-label", c.name);
+    b.title = c.name;
+    b.innerHTML = CHAR_EMBLEMS[c.id] || "";
     b.addEventListener("click", () => {
       sound.uiClick();
       save.characterId = c.id;
@@ -994,16 +1269,20 @@ function renderScorecard() {
     const best = save.bestHoles[h.id];
     const row = document.createElement("button");
     row.className = "sc-row" + (mode !== "title" && i === holeIndex ? " current" : "");
-    row.innerHTML = `
-      <div class="sc-row-left">
-        <div class="sc-row-num">HOLE ${h.id}</div>
-        <div class="sc-row-name">${h.name}</div>
-      </div>
-      <div class="sc-row-scores">
-        <div class="sc-row-val">${typeof s === "number" ? s : "—"}</div>
-        <div class="sc-row-par">P${h.par}${typeof best === "number" ? " · B" + best : ""}</div>
-      </div>
-    `;
+    let mark = "";
+    if (typeof s === "number") {
+      const d = s - h.par;
+      if (s === 1 || d <= -2) mark = " mk-eagle";
+      else if (d === -1) mark = " mk-birdie";
+      else if (d === 0) mark = " mk-par";
+      else mark = " mk-bogey";
+    }
+    row.title = h.name;
+    row.innerHTML =
+      '<span class="sc-hole"><span class="sc-h">' + h.id + '</span></span>' +
+      '<span class="sc-p">' + h.par + '</span>' +
+      '<span class="sc-s' + mark + '">' + (typeof s === "number" ? s : "") + '</span>' +
+      '<span class="sc-b">' + (typeof best === "number" ? best : "\u2013") + '</span>';
     row.addEventListener("click", () => {
       startPlaying(i, false);
     });
@@ -1092,6 +1371,13 @@ btnReset.addEventListener("click", () => {
   ball.moving = false;
   syncBallMesh();
   snapCameraToBall();
+  {
+    const h = HOLES[holeIndex];
+    const ddx = h.cup[0] - ball.x;
+    const ddz = h.cup[1] - ball.z;
+    const dl = Math.hypot(ddx, ddz) || 1;
+    placeCharacterBesideBall(ddx / dl, ddz / dl, true);
+  }
 });
 
 function syncMuteUI() {
@@ -1179,20 +1465,8 @@ function animate(now) {
       activeFlagGroup.rotation.y = Math.sin(elapsed * 2.1) * 0.14;
     }
 
-    // Player character idle / swing / celebration hop & spin!
-    if (activePlayerMesh) {
-      if (ball.sunk) {
-        ball.sunkTimer += dt;
-        activePlayerMesh.position.y = sampleSurface(hole, hole.start[0], hole.start[1]).y + Math.abs(Math.sin(ball.sunkTimer * 7.5)) * 0.65;
-        activePlayerMesh.rotation.y += dt * 6.5;
-      } else if (activePlayerMesh.userData.swingTimer > 0) {
-        activePlayerMesh.userData.swingTimer = Math.max(0, activePlayerMesh.userData.swingTimer - dt);
-        const s = Math.sin((activePlayerMesh.userData.swingTimer / 0.28) * Math.PI);
-        activePlayerMesh.userData.putter.rotation.x = -s * 0.85;
-      } else {
-        if (activePlayerMesh.userData.putter) activePlayerMesh.userData.putter.rotation.x = 0;
-      }
-    }
+    // Golfer follows the ball, faces it, swings on release, celebrates on sink
+    updateGolfer(dt, hole);
 
     // Step ball physics
     if (ball.moving && !ball.sunk) {
@@ -1223,6 +1497,8 @@ function animate(now) {
           const dz = hole.cup[1] - ball.z;
           cameraYaw = Math.atan2(-dx, -dz);
           cameraOrbitOffset = 0;
+          cameraPitch = 0;
+          placeCharacterBesideBall(dx, dz, false);
         }
       }
 
@@ -1270,6 +1546,25 @@ function animate(now) {
     p.position.z += p.userData.vz * dt;
     p.rotation.x += p.userData.rx * dt;
     p.rotation.y += p.userData.ry * dt;
+  }
+
+  // Pulsing target ring: shows exactly where to grab to putt
+  {
+    const showReady = (mode === "playing") && !ball.moving && !ball.sunk && !aim.active && cameraMode === "follow"
+      && hcModal.classList.contains("hidden") && scModal.classList.contains("hidden") && lockerModal.classList.contains("hidden");
+    readyRing.visible = showReady;
+    readyRing2.visible = showReady;
+    if (showReady) {
+      const pulse = 1 + Math.sin(elapsed * 4.2) * 0.10;
+      readyRing.position.set(ball.x, ball.y + 0.035, ball.z);
+      readyRing.scale.setScalar(pulse);
+      readyRing.material.opacity = 0.65 + Math.sin(elapsed * 4.2) * 0.25;
+      readyRing2.position.set(ball.x, ball.y + 0.03, ball.z);
+      readyRing2.rotation.z = elapsed * 0.8;
+      const p2 = 1.0 + ((elapsed * 0.9) % 1) * 0.55;
+      readyRing2.scale.setScalar(p2);
+      readyRing2.material.opacity = 0.6 * (1 - ((elapsed * 0.9) % 1));
+    }
   }
 
   updateCamera(dt);
