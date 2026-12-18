@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#152c24" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Mansion Mini Put 3D · BlackcardU</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+
+  <!-- TITLE & CHARACTER SELECT OVERLAY -->
+  <div id="title-screen" class="overlay">
+    <header class="title-header">
+      <img src="./assets/blackcard-crest.png" alt="Blackcard University Crest" class="crest-logo" />
+      <div class="title-text-group">
+        <div class="eyebrow">BLACKCARDU · KINGSWAY ESTATE</div>
+        <h1>MANSION MINI PUT 3D</h1>
+      </div>
+      <span class="version-badge">v1.0.0 · LIVE</span>
+    </header>
+
+    <div class="title-spacer"></div>
+
+    <section class="char-panel glass-panel">
+      <div class="char-top-row">
+        <button id="btn-prev-char" class="icon-circle" aria-label="Previous character">‹</button>
+        <div class="char-info">
+          <div id="char-name" class="char-name">Penguin</div>
+          <div id="char-tagline" class="char-tagline">Classic Tuxedo Putter</div>
+        </div>
+        <button id="btn-next-char" class="icon-circle" aria-label="Next character">›</button>
+      </div>
+
+      <div id="char-pills" class="char-pills" role="tablist" aria-label="Characters"></div>
+
+      <div class="title-actions">
+        <button id="btn-play" class="btn-primary">PLAY 12 HOLES</button>
+        <div class="title-sub-actions">
+          <button id="btn-open-holes" class="btn-secondary">Holes</button>
+          <button id="btn-open-locker" class="btn-secondary">Locker ★ <span id="title-stars">0</span></button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- IN-GAME MINIMAL HUD -->
+  <div id="hud" class="hud hidden">
+    <div class="hud-top">
+      <div class="hud-pill hole-pill">
+        <span id="hud-hole-num" class="hud-hole-num">HOLE 1/12</span>
+        <span id="hud-hole-name" class="hud-hole-name">Kingsway Front Walk</span>
+      </div>
+      <div class="hud-stats">
+        <div class="stat-box">
+          <span class="stat-lbl">PAR</span>
+          <span id="hud-par" class="stat-val">2</span>
+        </div>
+        <div class="stat-box">
+          <span class="stat-lbl">SHOT</span>
+          <span id="hud-strokes" class="stat-val">0</span>
+        </div>
+        <div class="stat-box">
+          <span class="stat-lbl">TOT</span>
+          <span id="hud-total" class="stat-val">E</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="hud-right-tools">
+      <button id="btn-cam" class="hud-icon-btn" title="Toggle Overview Camera" aria-label="Toggle Camera">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+      </button>
+      <button id="btn-reset" class="hud-icon-btn" title="Reset Ball" aria-label="Reset Shot">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+      </button>
+      <button id="btn-mute" class="hud-icon-btn" title="Sound" aria-label="Mute Sound">
+        <svg id="icon-sound-on" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a9 9 0 0 1 0 14"/></svg>
+        <svg id="icon-sound-off" class="hidden" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+      </button>
+      <button id="btn-scorecard" class="hud-icon-btn" title="Scorecard & Menu" aria-label="Scorecard">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="4" y="3" width="16" height="18" rx="2"/><line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="12" x2="16" y2="12"/><line x1="8" y1="16" x2="13" y2="16"/></svg>
+      </button>
+    </div>
+
+    <!-- Floating Score Callout -->
+    <div id="callout" class="callout hidden">BIRDIE!</div>
+
+    <!-- Bottom Aim Power / Hint -->
+    <div class="hud-bottom">
+      <div id="power-wrap" class="power-wrap hidden">
+        <div class="power-bar-bg">
+          <div id="power-bar-fill" class="power-bar-fill"></div>
+        </div>
+        <span id="power-label" class="power-label">0%</span>
+      </div>
+      <div id="aim-hint" class="aim-hint">Drag back anywhere to aim &amp; putt</div>
+    </div>
+  </div>
+
+  <!-- HOLE COMPLETE MODAL -->
+  <div id="hole-complete-modal" class="modal hidden">
+    <div class="modal-card glass-panel compact-card">
+      <div id="hc-badge" class="hc-badge">BIRDIE!</div>
+      <div id="hc-hole-title" class="hc-subtitle">Hole 1 · Kingsway Front Walk</div>
+      <div id="hc-stars" class="hc-stars">★★★</div>
+      <div class="hc-grid">
+        <div class="hc-stat"><span>Strokes</span><strong id="hc-strokes">2</strong></div>
+        <div class="hc-stat"><span>Par</span><strong id="hc-par">2</strong></div>
+        <div class="hc-stat"><span>Round</span><strong id="hc-total">E</strong></div>
+      </div>
+      <div class="modal-actions">
+        <button id="btn-next-hole" class="btn-primary">NEXT HOLE →</button>
+        <button id="btn-replay-hole" class="btn-secondary">Replay</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 12-HOLE SCORECARD & HOLE SELECT MODAL -->
+  <div id="scorecard-modal" class="modal hidden">
+    <div class="modal-card glass-panel wide-card">
+      <div class="modal-head">
+        <div class="modal-head-left">
+          <img src="./assets/blackcard-crest.png" alt="" class="mini-crest" />
+          <div>
+            <h2 id="sc-title">12-Hole Scorecard</h2>
+            <div id="sc-sub" class="modal-sub">Kingsway Mansion Estate · Par 37</div>
+          </div>
+        </div>
+        <button id="btn-close-sc" class="icon-circle small" aria-label="Close">✕</button>
+      </div>
+
+      <div id="sc-grid" class="sc-grid"></div>
+
+      <div class="sc-summary">
+        <div><span>Round Total</span><strong id="sc-round-total">—</strong></div>
+        <div><span>Best Round</span><strong id="sc-best-round">—</strong></div>
+        <div><span>Stars</span><strong id="sc-stars">★ 0</strong></div>
+      </div>
+
+      <div class="modal-actions">
+        <button id="btn-new-round" class="btn-primary">NEW 12-HOLE ROUND</button>
+        <button id="btn-back-title" class="btn-secondary">Character Select</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- COSMETIC LOCKER & PRIVACY MODAL -->
+  <div id="locker-modal" class="modal hidden">
+    <div class="modal-card glass-panel wide-card">
+      <div class="modal-head">
+        <div>
+          <h2>Estate Locker</h2>
+          <div class="modal-sub">Earn ★ by shooting Par, Birdie, or Hole-in-One · <strong id="locker-stars">★ 0</strong></div>
+        </div>
+        <button id="btn-close-locker" class="icon-circle small" aria-label="Close">✕</button>
+      </div>
+
+      <div class="locker-section">
+        <h3>Ball Trails</h3>
+        <div id="locker-trails" class="locker-grid"></div>
+      </div>
+
+      <div class="locker-section">
+        <h3>Putter Styles</h3>
+        <div id="locker-putters" class="locker-grid"></div>
+      </div>
+
+      <div class="privacy-note">
+        <strong>Hammer and Pixel Studios</strong> · All scores &amp; unlocks stay locally on your device. Zero personal data is sent to any server.
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>

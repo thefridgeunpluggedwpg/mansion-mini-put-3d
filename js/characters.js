@@ -1,0 +1,624 @@
+import * as THREE from "../vendor/three.module.min.js";
+
+export const CHARACTERS = [
+  {
+    id: "penguin",
+    name: "Penguin",
+    tagline: "Classic Tuxedo Putter",
+    accent: 0x38bdf8,
+    accentHex: "#38bdf8",
+    putterColor: 0xdbeafe,
+  },
+  {
+    id: "cool-penguin",
+    name: "Cool Penguin",
+    tagline: "Ray-Bans & Ice-Cold Nerves",
+    accent: 0x22d3ee,
+    accentHex: "#22d3ee",
+    putterColor: 0x1e293b,
+  },
+  {
+    id: "vampire",
+    name: "Stefan Aarnio",
+    tagline: "Vampire of Kingsway",
+    accent: 0xef4444,
+    accentHex: "#ef4444",
+    putterColor: 0x991b1b,
+  },
+  {
+    id: "johnny",
+    name: "Carpenter Johnny",
+    tagline: "Hammer-Putter Legend",
+    accent: 0xf97316,
+    accentHex: "#f97316",
+    putterColor: 0x92400e,
+  },
+  {
+    id: "piledriver",
+    name: "Mr. Piledriver",
+    tagline: "Heavy-Hitting Powerhouse",
+    accent: 0xfacc15,
+    accentHex: "#facc15",
+    putterColor: 0xca8a04,
+  },
+  {
+    id: "turtle",
+    name: "The Turtle",
+    tagline: "Upright in a Sharp Suit",
+    accent: 0x22c55e,
+    accentHex: "#22c55e",
+    putterColor: 0x15803d,
+  },
+  {
+    id: "lyin-ryan",
+    name: "The Lyin' Ryan",
+    tagline: "Courageous Oz Lion",
+    accent: 0xf59e0b,
+    accentHex: "#f59e0b",
+    putterColor: 0xd97706,
+  },
+];
+
+function mat(color, roughness = 0.55, metalness = 0.08, extras = {}) {
+  return new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extras });
+}
+
+function addPutter(parent, charId, putterId = "standard") {
+  const g = new THREE.Group();
+  let shaftColor = 0xd4d4d8;
+  let headColor = 0xe4e4e7;
+  let metal = 0.72;
+  if (putterId === "gold") {
+    shaftColor = 0xf4c542;
+    headColor = 0xf59e0b;
+    metal = 0.88;
+  } else if (putterId === "obsidian") {
+    shaftColor = 0x1e293b;
+    headColor = 0x0f172a;
+    metal = 0.8;
+  } else if (putterId === "royal") {
+    shaftColor = 0xd4af37;
+    headColor = 0x10b981;
+    metal = 0.78;
+  }
+
+  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.24, 8), mat(0x18181b, 0.85, 0.05));
+  grip.position.y = 0.86;
+  g.add(grip);
+
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.82, 8), mat(shaftColor, 0.3, metal));
+  shaft.position.y = 0.44;
+  g.add(shaft);
+
+  if (charId === "johnny" && putterId === "standard") {
+    // Carpenter Johnny's iconic hammer putter!
+    const hWood = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.024, 0.84, 8), mat(0xb45309, 0.7, 0.05));
+    hWood.position.y = 0.45;
+    g.add(hWood);
+    const hHead = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.095, 0.095), mat(0x9ca3af, 0.35, 0.8));
+    hHead.position.set(0.03, 0.05, 0);
+    g.add(hHead);
+    const claw = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.06, 0.075), mat(0x6b7280, 0.35, 0.8));
+    claw.position.set(-0.09, 0.07, 0);
+    claw.rotation.z = 0.35;
+    g.add(claw);
+  } else {
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.07, 0.09), mat(headColor, 0.28, metal));
+    head.position.set(0.07, 0.04, 0);
+    g.add(head);
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.074, 0.094), mat(0xf4c542, 0.3, 0.85));
+    stripe.position.set(0.07, 0.04, 0);
+    g.add(stripe);
+  }
+
+  g.position.set(0.36, 0, 0.14);
+  g.rotation.z = -0.18;
+  parent.add(g);
+  return g;
+}
+
+function addRayBans(headGroup, y = 0.03, z = 0.21, scale = 1.0) {
+  const sg = new THREE.Group();
+  const frameMat = mat(0x09090b, 0.2, 0.25);
+  const lensMat = mat(0x0f172a, 0.08, 0.7, { emissive: 0x0ea5e9, emissiveIntensity: 0.14 });
+  const pinMat = mat(0xf8fafc, 0.2, 0.8);
+
+  // Wayfarer chunky frames
+  const lFrame = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.095, 0.035), frameMat);
+  lFrame.position.set(-0.09, 0, 0);
+  const rFrame = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.095, 0.035), frameMat);
+  rFrame.position.set(0.09, 0, 0);
+  const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.032, 0.03), frameMat);
+  bridge.position.set(0, 0.02, 0);
+  const lLens = new THREE.Mesh(new THREE.BoxGeometry(0.125, 0.068, 0.038), lensMat);
+  lLens.position.set(-0.09, -0.004, 0.004);
+  const rLens = new THREE.Mesh(new THREE.BoxGeometry(0.125, 0.068, 0.038), lensMat);
+  rLens.position.set(0.09, -0.004, 0.004);
+  // Iconic silver corner rivets
+  const lPin = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.012, 0.042), pinMat);
+  lPin.position.set(-0.155, 0.028, 0.003);
+  const rPin = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.012, 0.042), pinMat);
+  rPin.position.set(0.155, 0.028, 0.003);
+  // Arms
+  const lArm = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.028, 0.20), frameMat);
+  lArm.position.set(-0.165, 0.02, -0.10);
+  const rArm = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.028, 0.20), frameMat);
+  rArm.position.set(0.165, 0.02, -0.10);
+
+  sg.add(lFrame, rFrame, bridge, lLens, rLens, lPin, rPin, lArm, rArm);
+  sg.position.set(0, y, z);
+  sg.scale.setScalar(scale);
+  headGroup.add(sg);
+}
+
+function buildPenguinBase(withRayBans) {
+  const root = new THREE.Group();
+  const blackMat = mat(0x141820, 0.5, 0.08);
+  const whiteMat = mat(0xf8fafc, 0.55, 0.04);
+  const orangeMat = mat(0xf97316, 0.45, 0.08);
+
+  // Feet
+  for (const s of [-1, 1]) {
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.06, 0.24), orangeMat);
+    foot.position.set(s * 0.13, 0.03, 0.05);
+    root.add(foot);
+  }
+  // Plump tuxedo body
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.34, 18, 16), blackMat);
+  body.scale.set(1.0, 1.32, 0.92);
+  body.position.y = 0.52;
+  root.add(body);
+
+  // White belly
+  const belly = new THREE.Mesh(new THREE.SphereGeometry(0.28, 16, 14), whiteMat);
+  belly.scale.set(0.92, 1.24, 0.62);
+  belly.position.set(0, 0.49, 0.15);
+  root.add(belly);
+
+  // Bowtie (classic mansion touch)
+  const tieMat = mat(withRayBans ? 0x06b6d4 : 0xdc2626, 0.45, 0.1);
+  const bowL = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.09, 4), tieMat);
+  bowL.rotation.z = -Math.PI / 2;
+  bowL.position.set(-0.045, 0.85, 0.27);
+  const bowR = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.09, 4), tieMat);
+  bowR.rotation.z = Math.PI / 2;
+  bowR.position.set(0.045, 0.85, 0.27);
+  root.add(bowL, bowR);
+
+  // Flippers
+  for (const s of [-1, 1]) {
+    const wing = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 10), blackMat);
+    wing.scale.set(0.45, 2.2, 0.9);
+    wing.position.set(s * 0.34, 0.58, 0.02);
+    wing.rotation.z = s * 0.28;
+    root.add(wing);
+  }
+
+  // Head
+  const head = new THREE.Group();
+  head.position.set(0, 1.04, 0.02);
+  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.24, 16, 14), blackMat);
+  head.add(skull);
+  const cheekL = new THREE.Mesh(new THREE.SphereGeometry(0.088, 10, 10), whiteMat);
+  cheekL.scale.set(1.0, 0.92, 0.55);
+  cheekL.position.set(-0.085, -0.04, 0.195);
+  const cheekR = new THREE.Mesh(new THREE.SphereGeometry(0.088, 10, 10), whiteMat);
+  cheekR.scale.set(1.0, 0.92, 0.55);
+  cheekR.position.set(0.085, -0.04, 0.195);
+  head.add(cheekL, cheekR);
+
+  // Beak
+  const beak = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.18, 6), orangeMat);
+  beak.rotation.x = Math.PI / 2;
+  beak.position.set(0, -0.04, 0.27);
+  head.add(beak);
+
+  if (withRayBans) {
+    addRayBans(head, 0.045, 0.255, 1.08);
+  } else {
+    const eyeMat = mat(0x09090b, 0.1, 0.2);
+    const glintMat = mat(0xffffff, 0.1, 0.1, { emissive: 0xffffff, emissiveIntensity: 0.5 });
+    for (const s of [-1, 1]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.036, 10, 10), eyeMat);
+      eye.position.set(s * 0.085, 0.045, 0.21);
+      const glint = new THREE.Mesh(new THREE.SphereGeometry(0.013, 6, 6), glintMat);
+      glint.position.set(s * 0.092, 0.055, 0.242);
+      head.add(eye, glint);
+    }
+  }
+
+  root.add(head);
+  return root;
+}
+
+function buildVampire() {
+  const root = new THREE.Group();
+  const suitMat = mat(0x111318, 0.5, 0.12);
+  const crimsonMat = mat(0x991b1b, 0.45, 0.1);
+  const paleMat = mat(0xe5e7eb, 0.55, 0.04);
+  const hairMat = mat(0x0b0c10, 0.35, 0.2);
+  const goldMat = mat(0xf4c542, 0.25, 0.85);
+
+  // Legs
+  for (const s of [-1, 1]) {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.065, 0.55, 10), suitMat);
+    leg.position.set(s * 0.12, 0.275, 0);
+    root.add(leg);
+  }
+  // Torso (sharp black suit + crimson vest)
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.20, 0.56, 12), suitMat);
+  torso.position.y = 0.82;
+  root.add(torso);
+  const vest = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.44, 0.12), crimsonMat);
+  vest.position.set(0, 0.83, 0.16);
+  root.add(vest);
+  const pin = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.035, 0.02), goldMat);
+  pin.position.set(-0.11, 0.94, 0.21);
+  root.add(pin);
+
+  // Dramatic Vampire Cape (black outside, red lining inside) + high collar
+  const capeOut = new THREE.Mesh(new THREE.ConeGeometry(0.46, 1.05, 10, 1, true, Math.PI * 0.6, Math.PI * 1.8), mat(0x09090b, 0.6, 0.1, { side: THREE.DoubleSide }));
+  capeOut.position.set(0, 0.62, -0.08);
+  root.add(capeOut);
+  const capeIn = new THREE.Mesh(new THREE.ConeGeometry(0.43, 1.01, 10, 1, true, Math.PI * 0.62, Math.PI * 1.76), mat(0xb91c1c, 0.5, 0.08, { side: THREE.DoubleSide }));
+  capeIn.position.set(0, 0.62, -0.06);
+  root.add(capeIn);
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.17, 0.24, 10, 1, true, Math.PI * 0.55, Math.PI * 1.9), mat(0x18181b, 0.5, 0.1, { side: THREE.DoubleSide }));
+  collar.position.set(0, 1.18, -0.03);
+  root.add(collar);
+
+  // Arms
+  for (const s of [-1, 1]) {
+    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.055, 0.48, 8), suitMat);
+    arm.position.set(s * 0.28, 0.80, 0.05);
+    arm.rotation.z = s * 0.18;
+    root.add(arm);
+  }
+
+  // Head
+  const head = new THREE.Group();
+  head.position.set(0, 1.28, 0.02);
+  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.20, 16, 14), paleMat);
+  skull.scale.set(0.95, 1.1, 0.98);
+  head.add(skull);
+
+  // Slicked-back dark hair with widow's peak
+  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.21, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.58), hairMat);
+  hair.position.set(0, 0.04, -0.02);
+  head.add(hair);
+  const peak = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.10, 4), hairMat);
+  peak.rotation.x = Math.PI;
+  peak.position.set(0, 0.13, 0.17);
+  head.add(peak);
+
+  // Glowing vampire eyes + white fangs
+  const eyeMat = mat(0xef4444, 0.15, 0.2, { emissive: 0xdc2626, emissiveIntensity: 0.7 });
+  const fangMat = mat(0xffffff, 0.2, 0.1);
+  for (const s of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 8), eyeMat);
+    eye.position.set(s * 0.072, 0.02, 0.18);
+    const fang = new THREE.Mesh(new THREE.ConeGeometry(0.016, 0.045, 5), fangMat);
+    fang.rotation.x = Math.PI;
+    fang.position.set(s * 0.038, -0.085, 0.185);
+    head.add(eye, fang);
+  }
+  root.add(head);
+  return root;
+}
+
+function buildJohnny() {
+  const root = new THREE.Group();
+  const skinMat = mat(0xe6b89c, 0.6, 0.03);
+  const greyTeeMat = mat(0x6b7280, 0.75, 0.04);
+  const khakiMat = mat(0xc2a878, 0.75, 0.04);
+  const bootMat = mat(0x5c3a21, 0.65, 0.08);
+  const redHatMat = mat(0xdc2626, 0.55, 0.06);
+  const pitViperMat = mat(0x0284c7, 0.12, 0.75, { emissive: 0x0ea5e9, emissiveIntensity: 0.35 });
+
+  // Boots & khaki legs
+  for (const s of [-1, 1]) {
+    const boot = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.12, 0.22), bootMat);
+    boot.position.set(s * 0.12, 0.06, 0.03);
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.075, 0.48, 10), khakiMat);
+    leg.position.set(s * 0.12, 0.34, 0);
+    root.add(boot, leg);
+  }
+  // Tool belt
+  const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.23, 0.23, 0.08, 12), bootMat);
+  belt.position.y = 0.59;
+  root.add(belt);
+  // Grey T-shirt torso
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.21, 0.50, 12), greyTeeMat);
+  torso.position.y = 0.86;
+  root.add(torso);
+  // Arms
+  for (const s of [-1, 1]) {
+    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.075, 0.18, 8), greyTeeMat);
+    sleeve.position.set(s * 0.29, 0.99, 0.02);
+    sleeve.rotation.z = s * 0.24;
+    const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.055, 0.34, 8), skinMat);
+    forearm.position.set(s * 0.33, 0.78, 0.05);
+    forearm.rotation.z = s * 0.14;
+    root.add(sleeve, forearm);
+  }
+
+  // Head
+  const head = new THREE.Group();
+  head.position.set(0, 1.29, 0.02);
+  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.19, 16, 14), skinMat);
+  head.add(skull);
+
+  // Blue Pit Viper wraparound shades!
+  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.10, 0.08), pitViperMat);
+  visor.position.set(0, 0.02, 0.17);
+  const frameTop = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.022, 0.09), mat(0x0f172a, 0.3, 0.4));
+  frameTop.position.set(0, 0.072, 0.17);
+  head.add(visor, frameTop);
+
+  // Iconic Red Cowboy Hat!
+  const hatBrim = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.38, 0.04, 18), redHatMat);
+  hatBrim.scale.set(1.0, 1.0, 1.18);
+  hatBrim.position.set(0, 0.14, 0);
+  const hatCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.20, 0.20, 14), redHatMat);
+  hatCrown.position.set(0, 0.25, -0.01);
+  const hatBand = new THREE.Mesh(new THREE.CylinderGeometry(0.205, 0.205, 0.04, 14), mat(0x1f2937, 0.6, 0.2));
+  hatBand.position.set(0, 0.17, -0.01);
+  head.add(hatBrim, hatCrown, hatBand);
+
+  root.add(head);
+  return root;
+}
+
+function buildPiledriver() {
+  const root = new THREE.Group();
+  const skinMat = mat(0xdca984, 0.55, 0.04);
+  const singletMat = mat(0x18181b, 0.55, 0.12);
+  const goldMat = mat(0xfacc15, 0.25, 0.85);
+  const redMat = mat(0xdc2626, 0.5, 0.1);
+
+  // Heavy boots & thick legs
+  for (const s of [-1, 1]) {
+    const boot = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.11, 0.22, 10), singletMat);
+    boot.position.set(s * 0.15, 0.11, 0.02);
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.095, 0.38, 10), skinMat);
+    leg.position.set(s * 0.15, 0.38, 0);
+    root.add(boot, leg);
+  }
+  // Massive broad chest
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.24, 0.58, 14), singletMat);
+  torso.position.y = 0.84;
+  root.add(torso);
+  // Gold Championship Belt!
+  const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.265, 0.265, 0.11, 14), goldMat);
+  belt.position.y = 0.59;
+  const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.14, 0.06), goldMat);
+  buckle.position.set(0, 0.59, 0.25);
+  root.add(belt, buckle);
+
+  // Muscular shoulders & arms
+  for (const s of [-1, 1]) {
+    const delt = new THREE.Mesh(new THREE.SphereGeometry(0.15, 12, 10), skinMat);
+    delt.position.set(s * 0.36, 1.02, 0);
+    const bicep = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.09, 0.42, 10), skinMat);
+    bicep.position.set(s * 0.40, 0.78, 0.04);
+    bicep.rotation.z = s * 0.14;
+    const wrist = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.09, 10), redMat);
+    wrist.position.set(s * 0.42, 0.62, 0.05);
+    root.add(delt, bicep, wrist);
+  }
+
+  // Head with red bandana, shades & handlebar stache
+  const head = new THREE.Group();
+  head.position.set(0, 1.30, 0.02);
+  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.195, 16, 14), skinMat);
+  head.add(skull);
+  const bandana = new THREE.Mesh(new THREE.SphereGeometry(0.205, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.45), redMat);
+  bandana.position.y = 0.03;
+  head.add(bandana);
+  const knot = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.18, 6), redMat);
+  knot.position.set(0, 0.06, -0.22);
+  knot.rotation.x = -0.8;
+  head.add(knot);
+  addRayBans(head, 0.01, 0.19, 0.92);
+  const stache = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.045, 0.05), mat(0x27272a, 0.7, 0.05));
+  stache.position.set(0, -0.07, 0.18);
+  head.add(stache);
+
+  root.add(head);
+  return root;
+}
+
+function buildTurtle() {
+  const root = new THREE.Group();
+  const suitMat = mat(0x1e293b, 0.5, 0.12);
+  const shirtMat = mat(0xf8fafc, 0.55, 0.04);
+  const tieMat = mat(0xdc2626, 0.45, 0.08);
+  const greenMat = mat(0x4d7c0f, 0.6, 0.06);
+  const shellMat = mat(0x3f6212, 0.65, 0.08);
+  const shellRimMat = mat(0xca8a04, 0.55, 0.15);
+
+  // Upright dress shoes & suit pants
+  for (const s of [-1, 1]) {
+    const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.08, 0.21), mat(0x09090b, 0.35, 0.2));
+    shoe.position.set(s * 0.12, 0.04, 0.03);
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.075, 0.48, 10), suitMat);
+    leg.position.set(s * 0.12, 0.31, 0);
+    root.add(shoe, leg);
+  }
+  // Tailored suit jacket
+  const jacket = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.22, 0.54, 14), suitMat);
+  jacket.position.y = 0.80;
+  root.add(jacket);
+  // Crisp white shirt V & red tie
+  const shirt = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.34, 0.08), shirtMat);
+  shirt.position.set(0, 0.87, 0.19);
+  const tie = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.30, 0.095), tieMat);
+  tie.position.set(0, 0.84, 0.20);
+  root.add(shirt, tie);
+
+  // Iconic Turtle Shell protruding out the back of the suit!
+  const shell = new THREE.Mesh(new THREE.SphereGeometry(0.32, 16, 14), shellMat);
+  shell.scale.set(0.95, 1.15, 0.72);
+  shell.position.set(0, 0.80, -0.18);
+  const shellRim = new THREE.Mesh(new THREE.TorusGeometry(0.27, 0.045, 8, 18), shellRimMat);
+  shellRim.scale.set(0.95, 1.12, 1.0);
+  shellRim.position.set(0, 0.80, -0.11);
+  root.add(shell, shellRim);
+
+  // Suit arms + green turtle hands
+  for (const s of [-1, 1]) {
+    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.06, 0.40, 8), suitMat);
+    sleeve.position.set(s * 0.29, 0.82, 0.05);
+    sleeve.rotation.z = s * 0.22;
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.065, 10, 8), greenMat);
+    hand.position.set(s * 0.34, 0.61, 0.08);
+    root.add(sleeve, hand);
+  }
+
+  // Turtle neck & head
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.10, 0.16, 10), greenMat);
+  neck.position.set(0, 1.13, 0.05);
+  root.add(neck);
+  const head = new THREE.Group();
+  head.position.set(0, 1.28, 0.09);
+  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.175, 16, 14), greenMat);
+  skull.scale.set(1.0, 0.88, 1.22);
+  head.add(skull);
+  const eyeMat = mat(0x09090b, 0.1, 0.2);
+  const whiteEye = mat(0xffffff, 0.2, 0.05);
+  for (const s of [-1, 1]) {
+    const ew = new THREE.Mesh(new THREE.SphereGeometry(0.044, 10, 10), whiteEye);
+    ew.position.set(s * 0.095, 0.04, 0.14);
+    const ep = new THREE.Mesh(new THREE.SphereGeometry(0.025, 8, 8), eyeMat);
+    ep.position.set(s * 0.098, 0.04, 0.175);
+    head.add(ew, ep);
+  }
+  root.add(head);
+  return root;
+}
+
+function buildLyinRyan() {
+  const root = new THREE.Group();
+  const furMat = mat(0xd99b43, 0.72, 0.04);
+  const bellyMat = mat(0xf3d39b, 0.75, 0.03);
+  const maneMat = mat(0xa16207, 0.82, 0.04);
+  const maneLight = mat(0xc27816, 0.8, 0.04);
+  const goldMat = mat(0xfacc15, 0.25, 0.85);
+  const crimsonMat = mat(0xdc2626, 0.5, 0.1);
+
+  // Paws & legs
+  for (const s of [-1, 1]) {
+    const paw = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), furMat);
+    paw.scale.set(1.0, 0.6, 1.35);
+    paw.position.set(s * 0.14, 0.06, 0.04);
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.085, 0.44, 10), furMat);
+    leg.position.set(s * 0.14, 0.30, 0);
+    root.add(paw, leg);
+  }
+  // Lion torso + lighter belly
+  const torso = new THREE.Mesh(new THREE.SphereGeometry(0.30, 16, 14), furMat);
+  torso.scale.set(0.96, 1.18, 0.90);
+  torso.position.y = 0.78;
+  const belly = new THREE.Mesh(new THREE.SphereGeometry(0.22, 14, 12), bellyMat);
+  belly.scale.set(0.9, 1.05, 0.55);
+  belly.position.set(0, 0.75, 0.16);
+  root.add(torso, belly);
+
+  // Oz "Courage" Medal on chest!
+  const ribbon = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.12, 0.03), crimsonMat);
+  ribbon.position.set(0, 0.94, 0.26);
+  const medal = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.025, 14), goldMat);
+  medal.rotation.x = Math.PI / 2;
+  medal.position.set(0, 0.87, 0.275);
+  root.add(ribbon, medal);
+
+  // Lion arms
+  for (const s of [-1, 1]) {
+    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.065, 0.44, 8), furMat);
+    arm.position.set(s * 0.31, 0.82, 0.05);
+    arm.rotation.z = s * 0.24;
+    root.add(arm);
+  }
+
+  // Swishy lion tail with dark tuft
+  const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.55, 8), furMat);
+  tail.position.set(0, 0.52, -0.34);
+  tail.rotation.x = -0.85;
+  const tuft = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 8), maneMat);
+  tuft.position.set(0, 0.34, -0.56);
+  root.add(tail, tuft);
+
+  // Head + HUGE fluffy Wizard-of-Oz Cowardly Lion Mane!
+  const head = new THREE.Group();
+  head.position.set(0, 1.28, 0.03);
+  const face = new THREE.Mesh(new THREE.SphereGeometry(0.19, 16, 14), furMat);
+  head.add(face);
+  const snout = new THREE.Mesh(new THREE.SphereGeometry(0.095, 12, 10), bellyMat);
+  snout.scale.set(1.15, 0.8, 1.0);
+  snout.position.set(0, -0.05, 0.16);
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 8), mat(0x3f2314, 0.4, 0.1));
+  nose.position.set(0, -0.015, 0.245);
+  head.add(snout, nose);
+
+  // Fluffy layered mane ring
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    const tuftM = new THREE.Mesh(
+      new THREE.SphereGeometry(0.115, 10, 8),
+      i % 2 === 0 ? maneMat : maneLight
+    );
+    tuftM.position.set(Math.cos(a) * 0.22, Math.sin(a) * 0.21, -0.04);
+    head.add(tuftM);
+  }
+  const maneBack = new THREE.Mesh(new THREE.SphereGeometry(0.25, 12, 10), maneMat);
+  maneBack.position.set(0, 0.02, -0.10);
+  head.add(maneBack);
+
+  // Cute round ears + tiny Oz royal crown
+  for (const s of [-1, 1]) {
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 8), furMat);
+    ear.position.set(s * 0.16, 0.19, 0.03);
+    head.add(ear);
+  }
+  const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.065, 0.09, 6), goldMat);
+  crown.position.set(0, 0.29, 0.02);
+  head.add(crown);
+
+  // Expressive eyes
+  const eyeMat = mat(0x1c1917, 0.15, 0.1);
+  for (const s of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 8), eyeMat);
+    eye.position.set(s * 0.075, 0.04, 0.175);
+    head.add(eye);
+  }
+
+  root.add(head);
+  return root;
+}
+
+export function buildCharacterMesh(charId, putterId = "standard") {
+  let g;
+  switch (charId) {
+    case "penguin": g = buildPenguinBase(false); break;
+    case "cool-penguin": g = buildPenguinBase(true); break;
+    case "vampire": g = buildVampire(); break;
+    case "johnny": g = buildJohnny(); break;
+    case "piledriver": g = buildPiledriver(); break;
+    case "turtle": g = buildTurtle(); break;
+    case "lyin-ryan": g = buildLyinRyan(); break;
+    default: g = buildPenguinBase(false);
+  }
+  const putter = addPutter(g, charId, putterId);
+  g.userData.putter = putter;
+  g.traverse((obj) => {
+    if (obj.isMesh) {
+      obj.castShadow = true;
+      obj.receiveShadow = true;
+    }
+  });
+  return g;
+}
+
+export function getCharacterMeta(charId) {
+  return CHARACTERS.find((c) => c.id === charId) || CHARACTERS[0];
+}
