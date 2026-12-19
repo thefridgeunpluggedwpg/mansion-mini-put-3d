@@ -12,6 +12,7 @@ import {
   buildBlackcardMedallion,
   buildHoleGardenBatch,
   createTurfTexture,
+  TURF_CELLS_PER_TILE,
   createSandTexture,
   createBoostTexture,
   getBlackcardCrestTexture,
@@ -177,6 +178,7 @@ buildWorldBackdrop(scene);
 
 // Shared textures
 const turfTex = createTurfTexture();
+const TURF_CELL = 0.62; // ~2 ft square checker cells
 const sandTex = createSandTexture();
 const boostTex = createBoostTexture();
 const crestTex = getBlackcardCrestTexture();
@@ -378,7 +380,8 @@ function updateCharMarker() {
   if (!tok) return;
   const railW = charPillsEl.clientWidth;
   if (railW <= 0) return;
-  const slotW = (railW - 4 * 6) / 7;
+  const nSlots = CHARACTERS.length;
+  const slotW = (railW - 4 * (nSlots - 1)) / nSlots;
   const x = idx * (slotW + 4);
   charMarkerEl.style.width = slotW.toFixed(1) + "px";
   charMarkerEl.style.transform = `translateX(${x.toFixed(1)}px)`;
@@ -452,14 +455,19 @@ function loadHole(idx) {
   // 1. Surfaces (turf, sand, boost, ramps)
   for (const s of hole.surfaces) {
     let mat;
+    let tileWorld = TURF_CELL * TURF_CELLS_PER_TILE;
+    let tex = null;
     if (s.type === "sand") {
       mat = new THREE.MeshStandardMaterial({ map: sandTex, roughness: 0.95, metalness: 0.02 });
     } else if (s.type === "boost") {
       mat = new THREE.MeshStandardMaterial({ map: boostTex, emissive: 0x0891b2, emissiveIntensity: 0.35, roughness: 0.4 });
     } else {
-      const tex = turfTex.clone();
+      tex = turfTex.clone();
       tex.needsUpdate = true;
-      tex.repeat.set(Math.max(1, s.w / 3.5), Math.max(1, s.d / 3.5));
+      // World-space consistent ~2 ft checker squares (0.62 world units), aligned to world origin
+      tileWorld = TURF_CELL * TURF_CELLS_PER_TILE;
+      tex.repeat.set(s.w / tileWorld, s.d / tileWorld);
+      tex.offset.set((s.x - s.w * 0.5) / tileWorld, (s.z - s.d * 0.5) / tileWorld);
       mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85, metalness: 0.02 });
     }
 
@@ -483,6 +491,15 @@ function loadHole(idx) {
       sh.closePath();
       const geo = new THREE.ExtrudeGeometry(sh, { depth: 0.24, bevelEnabled: false });
       geo.rotateX(-Math.PI / 2);
+      // ExtrudeGeometry cap UVs are in shape units (world units), not 0-1: remap to world XZ so the
+      // checker grid matches every other hole's world-space squares.
+      {
+        const pos = geo.attributes.position, uv = geo.attributes.uv;
+        for (let vi = 0; vi < pos.count; vi++) uv.setXY(vi, pos.getX(vi) / tileWorld, -pos.getZ(vi) / tileWorld);
+        uv.needsUpdate = true;
+        tex.repeat.set(1, 1);
+        tex.offset.set(0, 0);
+      }
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.y = -0.24;
       mesh.receiveShadow = true;
@@ -667,7 +684,7 @@ function loadHole(idx) {
     golfer.hop = 0;
     placeCharacterBesideBall(ddx / dl, ddz / dl, true);
   }
-  activePlayerMesh.scale.setScalar(1.85);
+  activePlayerMesh.scale.setScalar(2.40); // v1.3.1: +30% vs golf ball
   holeGroup.add(activePlayerMesh);
 
   syncBallMesh();
@@ -780,10 +797,10 @@ function placeCharacterBesideBall(dirX, dirZ, instant) {
   const px = -fz, pz = fx;
   let best = null;
   for (const side of [golfer.side, -golfer.side]) {
-    for (const off of [1.02, 0.90, 1.15]) {
+    for (const off of [1.32, 1.17, 1.49]) {
       // slightly behind the ball so the 1.85x character's putter rests cleanly beside the ball
-      const x = ball.x + px * side * off - fx * 0.18;
-      const z = ball.z + pz * side * off - fz * 0.18;
+      const x = ball.x + px * side * off - fx * 0.23;
+      const z = ball.z + pz * side * off - fz * 0.23;
       const score = golferSpotScore(hole, x, z);
       const bias = side === golfer.side ? 0.08 : 0;
       if (!best || score + bias > best.score) best = { x, z, side, score: score + bias };
@@ -1130,8 +1147,8 @@ function updateCamera(dt) {
     camTargetLook.set(bb.cx, 0, bb.cz);
   } else {
     const yaw = cameraYaw + cameraOrbitOffset;
-    const dist = ball.moving ? 9.8 : 8.8;
-    const height = (ball.moving ? 7.7 : 6.6) + cameraPitch * 9.0;
+    const dist = ball.moving ? 10.8 : 9.7;
+    const height = (ball.moving ? 8.3 : 7.2) + cameraPitch * 9.0;
     const d = dist * (1 - cameraPitch * 0.35);
     camTargetPos.set(
       ball.x + Math.sin(yaw) * d,
@@ -1210,6 +1227,7 @@ const CHAR_EMBLEMS = {
   "johnny": '<svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="20" fill="#f3c98b"/><path d="M8 37c1-8 5-12 12-12s11 4 12 12z" fill="#6b7280"/><circle cx="20" cy="18" r="7.4" fill="#e6b89c"/><path d="M12.5 16.2h15v3.4c0 1.4-1.6 2.2-3.6 2.2h-7.8c-2 0-3.6-.8-3.6-2.2z" fill="#1493d6" stroke="#0f172a" stroke-width="0.8"/><path d="M6 13.5c3-.4 5.5-1.4 6.6-3.2 1-3.6 3.4-5.4 7.4-5.4s6.4 1.8 7.4 5.4c1.1 1.8 3.6 2.8 6.6 3.2-2.6 2-25.4 2-28 0z" fill="#d4242c" stroke="#7a1019" stroke-width="0.8"/><path d="M12.8 11.2c2 .8 12.4.8 14.4 0" stroke="#1f2937" stroke-width="1.6"/><path d="M30 38 33.5 23" stroke="#a16207" stroke-width="2.4" stroke-linecap="round"/><path d="M30.4 23.6 37 21.6l.8 2.8-6.4 2z" fill="#9ca3af" stroke="#4b5563" stroke-width="0.7"/></svg>',
   "piledriver": '<svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="20" fill="#f1d36b"/><path d="M5 38c1-9 6-13 15-13s14 4 15 13z" fill="#1c1c22"/><path d="M9 31h22v4.4H9z" fill="#e2b32a" stroke="#8a6116" stroke-width="0.8"/><rect x="16.5" y="30" width="7" height="6.4" rx="1" fill="#f6d55c" stroke="#8a6116" stroke-width="0.8"/><circle cx="20" cy="17" r="7.6" fill="#dca984"/><path d="M12.4 14.2c.6-5 3.6-7.6 7.6-7.6s7 2.6 7.6 7.6c-3-1.4-12.2-1.4-15.2 0z" fill="#d4242c"/><path d="M27.4 12.6l5 1.4-4.4 2.2z" fill="#d4242c"/><path d="M12.8 15h14.4v3.4c0 1.3-1.6 2.1-3.6 2.1h-7.2c-2 0-3.6-.8-3.6-2.1z" fill="#0b0d12"/><path d="M14.6 22.6c2.4-1.6 4-.4 5.4.4 1.4-.8 3-2 5.4-.4-1.4 1.6-3.4 1.2-5.4.6-2 .6-4 1-5.4-.6z" fill="#27272a"/></svg>',
   "turtle": '<svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="20" fill="#bfe3c0"/><path d="M7 38c.6-9 5.4-13.5 13-13.5S32.4 29 33 38z" fill="#1e293b"/><path d="M17 25.5h6l-1 12.5h-4z" fill="#f8fafc"/><path d="M19 27h2l.8 3-1.8 1.4L18.2 30z" fill="#c8202e"/><path d="M19.6 30.6h.8l.6 6.4h-2z" fill="#c8202e"/><circle cx="20" cy="16.5" r="8" fill="#5b8a1f"/><ellipse cx="20" cy="19" rx="4.6" ry="3" fill="#7aa82f"/><circle cx="16.8" cy="15" r="2.2" fill="#fff"/><circle cx="23.2" cy="15" r="2.2" fill="#fff"/><circle cx="17.1" cy="15.2" r="1.1" fill="#111"/><circle cx="23.5" cy="15.2" r="1.1" fill="#111"/><path d="M18 20.4c1.2.8 2.8.8 4 0" stroke="#2f4a10" stroke-width="0.9" fill="none" stroke-linecap="round"/></svg>',
+  "twin-turtle": '<svg viewBox="0 0 40 40"><defs><clipPath id="tt-sc"><path d="M9 27.2c2.6 2.4 6.6 3.6 11 3.6s8.4-1.2 11-3.6v3.8c-2.6 2.2-6.6 3.3-11 3.3S11.6 33.2 9 31z"/></clipPath><clipPath id="tt-t1"><path d="M12.6 31.6h4.6l-.8 8.4h-4.8z"/></clipPath><clipPath id="tt-t2"><path d="M22.8 31.6h4.6l1.4 8.4h-4.8z"/></clipPath></defs><circle cx="20" cy="20" r="20" fill="#f7c6df"/><path d="M7 38c.6-9 5.4-13.5 13-13.5S32.4 29 33 38z" fill="#1e293b"/><path d="M17 25.5h6l-1 12.5h-4z" fill="#f8fafc"/><g clip-path="url(#tt-t1)"><rect x="10" y="31" width="9" height="1.5" fill="#e11d2e"/><rect x="10" y="32.5" width="9" height="1.5" fill="#f97316"/><rect x="10" y="34" width="9" height="1.5" fill="#facc15"/><rect x="10" y="35.5" width="9" height="1.5" fill="#22c55e"/><rect x="10" y="37" width="9" height="1.5" fill="#2563eb"/><rect x="10" y="38.5" width="9" height="1.5" fill="#8b5cf6"/></g><g clip-path="url(#tt-t2)"><rect x="22" y="31" width="9" height="1.5" fill="#8b5cf6"/><rect x="22" y="32.5" width="9" height="1.5" fill="#2563eb"/><rect x="22" y="34" width="9" height="1.5" fill="#22c55e"/><rect x="22" y="35.5" width="9" height="1.5" fill="#facc15"/><rect x="22" y="37" width="9" height="1.5" fill="#f97316"/><rect x="22" y="38.5" width="9" height="1.5" fill="#e11d2e"/></g><g clip-path="url(#tt-sc)"><rect x="8" y="26" width="24" height="1.4" fill="#e11d2e"/><rect x="8" y="27.4" width="24" height="1.4" fill="#f97316"/><rect x="8" y="28.8" width="24" height="1.4" fill="#facc15"/><rect x="8" y="30.2" width="24" height="1.4" fill="#22c55e"/><rect x="8" y="31.6" width="24" height="1.4" fill="#2563eb"/><rect x="8" y="33" width="24" height="1.4" fill="#8b5cf6"/></g><circle cx="20" cy="16.5" r="8" fill="#5b8a1f"/><ellipse cx="20" cy="19.6" rx="4.6" ry="2.6" fill="#7aa82f"/><path d="M17.6 20.8c1.4.9 3.4.9 4.8 0" stroke="#2f4a10" stroke-width="0.9" fill="none" stroke-linecap="round"/><path d="M10.4 13.4 12.6 14" stroke="#f2c14e" stroke-width="1.2" stroke-linecap="round"/><path d="M29.6 13.4 27.4 14" stroke="#f2c14e" stroke-width="1.2" stroke-linecap="round"/><path d="M11.6 13.2c1.2-.2 5.2-.4 7-.2.6 2.8-.4 5-2.8 5.2-2.4.2-4-1.4-4.2-5z" fill="#e0218a" stroke="#f2c14e" stroke-width="1.1" stroke-linejoin="round"/><path d="M28.4 13.2c-1.2-.2-5.2-.4-7-.2-.6 2.8.4 5 2.8 5.2 2.4.2 4-1.4 4.2-5z" fill="#e0218a" stroke="#f2c14e" stroke-width="1.1" stroke-linejoin="round"/><path d="M11.6 13.2 9.4 10.4l3.2 1.6z" fill="#f2c14e"/><path d="M28.4 13.2 30.6 10.4l-3.2 1.6z" fill="#f2c14e"/><path d="M18.6 14.2h2.8" stroke="#f2c14e" stroke-width="1.1"/><path d="M13.4 14.6l1.6 1.8" stroke="#ffd1ec" stroke-width="0.8" stroke-linecap="round"/><path d="M22.6 14.6l1.6 1.8" stroke="#ffd1ec" stroke-width="0.8" stroke-linecap="round"/></svg>',
   "lyin-ryan": '<svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="20" fill="#f6c97a"/><path d="M8 38c1-8 5-12 12-12s11 4 12 12z" fill="#d99b43"/><circle cx="20" cy="29.5" r="2.4" fill="#facc15" stroke="#8a6116" stroke-width="0.7"/><path d="M20 5.5c2.4 0 3.6 1.4 5.4 1.2 1.8 1.6 3.4 1.6 4.4 3.6 1.8.8 2.4 2.8 1.8 4.6 1.2 1.8.6 3.8-.8 4.8.2 2.4-1.2 4-3 4.6-.8 2-2.8 3-4.6 2.8-1.8 1-3.8.6-5-.6-2 .2-3.8-1-4.2-2.8-1.8-.8-2.8-2.6-2.2-4.6-1.2-1.6-.8-3.8.8-5-.2-2.2 1.2-3.8 3-4.2.8-2 2.6-3 4.4-2.8z" fill="#9a5a0c"/><circle cx="20" cy="18" r="7.2" fill="#e0a64e"/><ellipse cx="20" cy="20.6" rx="4" ry="2.8" fill="#f3d39b"/><ellipse cx="20" cy="19.2" rx="1.8" ry="1.2" fill="#3f2314"/><circle cx="17.2" cy="16.4" r="1.2" fill="#1c1917"/><circle cx="22.8" cy="16.4" r="1.2" fill="#1c1917"/><path d="M13.6 8.6 15 4.4l2.6 2.4L20 3.2l2.4 3.6L25 4.4l1.4 4.2z" fill="#facc15" stroke="#8a6116" stroke-width="0.8" stroke-linejoin="round"/></svg>',
 };
 

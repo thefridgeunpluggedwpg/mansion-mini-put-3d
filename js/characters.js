@@ -57,7 +57,101 @@ export const CHARACTERS = [
     accentHex: "#f59e0b",
     putterColor: 0xd97706,
   },
+  {
+    id: "twin-turtle",
+    name: "The Twin Turtle",
+    tagline: "Rainbow Scarf Putter",
+    accent: 0xec4899,
+    accentHex: "#ec4899",
+    putterColor: 0xdb2777,
+  },
 ];
+
+const RAINBOW = [0xe11d2e, 0xf97316, 0xfacc15, 0x22c55e, 0x2563eb, 0x8b5cf6];
+
+// Bold rainbow scarf wrapped around the neck with two striped hanging tails down the front.
+function addRainbowScarf(root) {
+  const scarf = new THREE.Group();
+  const stripeH = 0.034;
+  const nStripes = RAINBOW.length;
+  const baseY = 1.055;
+  for (let i = 0; i < nStripes; i++) {
+    const ring = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.128, 0.132, stripeH * 0.98, 16, 1, true),
+      mat(RAINBOW[i], 0.62, 0.03, { side: THREE.DoubleSide })
+    );
+    ring.position.set(0, baseY + i * stripeH + stripeH * 0.5, 0.05);
+    ring.scale.set(1.0, 1.0, 1.12);
+    scarf.add(ring);
+  }
+  // Chunky rolled knot at the front
+  const knot = new THREE.Mesh(new THREE.SphereGeometry(0.062, 10, 8), mat(RAINBOW[5], 0.6, 0.03));
+  knot.position.set(0.01, 1.13, 0.2);
+  knot.scale.set(1.25, 0.95, 0.8);
+  scarf.add(knot);
+
+  // Two striped hanging tails: front-left and front-right/side
+  const tails = [
+    { x: -0.055, z: 0.215, lean: -0.07, rot: -0.12 },
+    { x: 0.075, z: 0.21, lean: 0.05, rot: 0.18 },
+  ];
+  tails.forEach((t, ti) => {
+    const segH = 0.058;
+    for (let i = 0; i < nStripes; i++) {
+      const col = RAINBOW[(i + ti * 3) % nStripes];
+      const seg = new THREE.Mesh(new THREE.BoxGeometry(0.078, segH * 0.98, 0.03), mat(col, 0.62, 0.03));
+      const y = 1.10 - i * segH;
+      seg.position.set(t.x + t.lean * i * segH * 6, y, t.z + 0.012 * Math.sin(i * 0.9));
+      seg.rotation.z = t.rot;
+      scarf.add(seg);
+    }
+    // Fringe tip
+    const tip = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.014, 0.03), mat(0xfbf7ee, 0.7, 0.02));
+    tip.position.set(t.x + t.lean * (nStripes - 0.3) * segH * 6, 1.10 - nStripes * segH + 0.004, t.z + 0.012 * Math.sin((nStripes - 1) * 0.9));
+    tip.rotation.z = t.rot;
+    scarf.add(tip);
+  });
+  root.add(scarf);
+}
+
+// Oversized flamboyant bright magenta/gold-rimmed retro cat-eye shades.
+function addCatEyeShades(head) {
+  const g = new THREE.Group();
+  const frameMat = mat(0xf2c14e, 0.28, 0.75);
+  const lensMat = mat(0xe0218a, 0.18, 0.25, { transparent: true, opacity: 0.9, emissive: 0x9d0f5c, emissiveIntensity: 0.35 });
+  const lensShape = new THREE.Shape();
+  lensShape.moveTo(-0.082, -0.028);
+  lensShape.quadraticCurveTo(-0.09, 0.04, -0.05, 0.046);
+  lensShape.lineTo(0.05, 0.05);
+  lensShape.quadraticCurveTo(0.1, 0.07, 0.104, 0.03);
+  lensShape.quadraticCurveTo(0.096, -0.04, 0.03, -0.052);
+  lensShape.quadraticCurveTo(-0.05, -0.06, -0.082, -0.028);
+  const lensGeo = new THREE.ExtrudeGeometry(lensShape, { depth: 0.012, bevelEnabled: false });
+  const rimGeo = new THREE.ExtrudeGeometry(lensShape, { depth: 0.008, bevelEnabled: false });
+  for (const s of [-1, 1]) {
+    const rim = new THREE.Mesh(rimGeo, frameMat);
+    rim.scale.set(s * 1.16, 1.2, 1);
+    rim.position.set(s * 0.1, 0.04, 0.2);
+    const lens = new THREE.Mesh(lensGeo, lensMat);
+    lens.scale.set(s, 1, 1);
+    lens.position.set(s * 0.1, 0.04, 0.207);
+    g.add(rim, lens);
+    // Upswept cat-eye wing tip
+    const wing = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.06, 4), frameMat);
+    wing.position.set(s * 0.222, 0.088, 0.196);
+    wing.rotation.z = s * -0.85;
+    g.add(wing);
+    // Temple arm back to the side of the head
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.014, 0.2), frameMat);
+    arm.position.set(s * 0.2, 0.052, 0.1);
+    arm.rotation.y = s * 0.12;
+    g.add(arm);
+  }
+  const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.014, 0.012), frameMat);
+  bridge.position.set(0, 0.058, 0.212);
+  g.add(bridge);
+  head.add(g);
+}
 
 function mat(color, roughness = 0.55, metalness = 0.08, extras = {}) {
   return new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extras });
@@ -428,7 +522,7 @@ function buildPiledriver() {
   return root;
 }
 
-function buildTurtle() {
+function buildTurtle(twin = false) {
   const root = new THREE.Group();
   const suitMat = mat(0x1e293b, 0.5, 0.12);
   const shirtMat = mat(0xf8fafc, 0.55, 0.04);
@@ -492,6 +586,10 @@ function buildTurtle() {
     const ep = new THREE.Mesh(new THREE.SphereGeometry(0.025, 8, 8), eyeMat);
     ep.position.set(s * 0.098, 0.04, 0.175);
     head.add(ew, ep);
+  }
+  if (twin) {
+    addRainbowScarf(root);
+    addCatEyeShades(head);
   }
   root.add(head);
   return root;
@@ -606,6 +704,7 @@ export function buildCharacterMesh(charId, putterId = "standard") {
     case "piledriver": g = buildPiledriver(); break;
     case "turtle": g = buildTurtle(); break;
     case "lyin-ryan": g = buildLyinRyan(); break;
+    case "twin-turtle": g = buildTurtle(true); break;
     default: g = buildPenguinBase(false);
   }
   const putter = addPutter(g, charId, putterId);

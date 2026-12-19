@@ -288,7 +288,7 @@ html, body {
 
 .char-tokens {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(8, 1fr);
   gap: 4px;
   position: relative;
   z-index: 2;
@@ -328,7 +328,7 @@ html, body {
   left: 4px;
   bottom: 3px;
   height: 4px;
-  width: calc((100% - 8px - 24px) / 7);
+  width: calc((100% - 8px - 28px) / 8);
   background: var(--red-door);
   border-top: 1px solid var(--brass);
   pointer-events: none;

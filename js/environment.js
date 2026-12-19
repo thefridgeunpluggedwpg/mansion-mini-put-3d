@@ -51,27 +51,34 @@ export function getBlackcardCrestTexture() {
   return _crestTex;
 }
 
-// Create a canvas texture for vibrant mowed estate putting green stripes
+// Create a canvas texture for the hole putting green: subtle low-contrast square checkerboard grid.
+// 8x8 cells per texture tile; cell world size is set by the caller (TURF_CELL world units).
+export const TURF_CELLS_PER_TILE = 8;
 export function createTurfTexture() {
   const c = document.createElement("canvas");
-  c.width = 256;
-  c.height = 256;
+  c.width = 512;
+  c.height = 512;
   const ctx = c.getContext("2d");
-  const stripeW = 32;
-  for (let i = 0; i < 8; i++) {
-    ctx.fillStyle = i % 2 === 0 ? "#34b064" : "#299853";
-    ctx.fillRect(0, i * stripeW, 256, stripeW);
+  const n = TURF_CELLS_PER_TILE;
+  const cell = 512 / n;
+  // Two close shades of rich fairway green (~7% value contrast)
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      ctx.fillStyle = (i + j) % 2 === 0 ? "#269049" : "#218241";
+      ctx.fillRect(i * cell, j * cell, cell, cell);
+    }
   }
-  for (let i = 0; i < 900; i++) {
-    const x = Math.random() * 256;
-    const y = Math.random() * 256;
-    ctx.fillStyle = Math.random() > 0.5 ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.045)";
+  // Very faint grass grain so the green doesn't look flat, without adding noise
+  for (let i = 0; i < 1400; i++) {
+    const x = Math.random() * 512;
+    const y = Math.random() * 512;
+    ctx.fillStyle = Math.random() > 0.5 ? "rgba(255,255,255,0.03)" : "rgba(0,0,0,0.03)";
     ctx.fillRect(x, y, 2, 2);
   }
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(2, 2);
+  tex.anisotropy = 4;
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
