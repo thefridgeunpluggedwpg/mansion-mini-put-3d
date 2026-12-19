@@ -1,6 +1,6 @@
 // Rock-solid sub-stepped 2D/3D mini-golf physics + trajectory bounce predictor
-export const BALL_RADIUS = 0.21;
-export const CUP_RADIUS = 0.42;
+export const BALL_RADIUS = 0.16;
+export const CUP_RADIUS = 0.40;
 export const MAX_SHOT_SPEED = 16.5;
 
 export function getMoverRect(mover, time) {

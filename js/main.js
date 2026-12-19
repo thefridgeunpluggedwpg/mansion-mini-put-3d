@@ -10,6 +10,7 @@ import {
   buildGardenHedge,
   buildGardenArch,
   buildBlackcardMedallion,
+  buildHoleGardenBatch,
   createTurfTexture,
   createSandTexture,
   createBoostTexture,
@@ -86,6 +87,7 @@ const hud = document.getElementById("hud");
 const charNameEl = document.getElementById("char-name");
 const charTaglineEl = document.getElementById("char-tagline");
 const charPillsEl = document.getElementById("char-tokens");
+const charMarkerEl = document.getElementById("char-marker");
 const titleStarsEl = document.getElementById("title-stars");
 
 const hudHoleNum = document.getElementById("hud-hole-num");
@@ -114,6 +116,7 @@ const hcStrokes = document.getElementById("hc-strokes");
 const hcPar = document.getElementById("hc-par");
 const hcTotal = document.getElementById("hc-total");
 const btnNextHole = document.getElementById("btn-next-hole");
+const btnNextHoleLabel = document.getElementById("btn-next-hole-label");
 const btnReplayHole = document.getElementById("btn-replay-hole");
 
 const scModal = document.getElementById("scorecard-modal");
@@ -131,10 +134,10 @@ const lockerPuttersEl = document.getElementById("locker-putters");
 
 // --- THREE.JS SETUP ---
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.12;
 
@@ -155,10 +158,10 @@ sunLight.castShadow = true;
 sunLight.shadow.mapSize.set(1024, 1024);
 sunLight.shadow.camera.near = 2;
 sunLight.shadow.camera.far = 90;
-sunLight.shadow.camera.left = -22;
-sunLight.shadow.camera.right = 22;
-sunLight.shadow.camera.top = 24;
-sunLight.shadow.camera.bottom = -24;
+sunLight.shadow.camera.left = -16;
+sunLight.shadow.camera.right = 16;
+sunLight.shadow.camera.top = 16;
+sunLight.shadow.camera.bottom = -16;
 sunLight.shadow.bias = -0.0005;
 scene.add(sunLight);
 
@@ -327,12 +330,8 @@ function showCallout(text, ms = 1500) {
 function buildTitleShowcase() {
   while (showcaseGroup.children.length) showcaseGroup.remove(showcaseGroup.children[0]);
 
-  const mansion = buildKingswayMansion();
-  mansion.position.set(0, 0, -18.5);
-  showcaseGroup.add(mansion);
-
-  showcaseFountain = buildTumnusFountain(2.5);
-  showcaseFountain.position.set(-4.6, 0, -6.2);
+  showcaseFountain = buildTumnusFountain(2.6);
+  showcaseFountain.position.set(-5.6, 0, -6.6);
   showcaseGroup.add(showcaseFountain);
 
   // Courtyard Blackcard Crest medallion in foreground
@@ -371,13 +370,31 @@ function buildTitleShowcase() {
   refreshShowcaseCharacter();
 }
 
-function refreshShowcaseCharacter() {
+let showcaseSpinKick = 0;
+function updateCharMarker() {
+  if (!charMarkerEl) return;
+  const idx = Math.max(0, CHARACTERS.findIndex((c) => c.id === save.characterId));
+  const tok = charPillsEl.children[idx];
+  if (!tok) return;
+  const railW = charPillsEl.clientWidth;
+  if (railW <= 0) return;
+  const slotW = (railW - 4 * 6) / 7;
+  const x = idx * (slotW + 4);
+  charMarkerEl.style.width = slotW.toFixed(1) + "px";
+  charMarkerEl.style.transform = `translateX(${x.toFixed(1)}px)`;
+}
+
+function refreshShowcaseCharacter(turnDir = 0) {
   if (showcaseCharMesh) {
     showcaseGroup.remove(showcaseCharMesh);
   }
   showcaseCharMesh = buildCharacterMesh(save.characterId, save.putterId);
   showcaseCharMesh.position.set(0, 0.22, 0);
-  showcaseCharMesh.scale.setScalar(1.22);
+  showcaseCharMesh.scale.setScalar(1.42);
+  if (turnDir !== 0) {
+    showcaseCharMesh.rotation.y = -turnDir * 0.65;
+    showcaseSpinKick = turnDir * 2.8;
+  }
   showcaseGroup.add(showcaseCharMesh);
 
   const meta = getCharacterMeta(save.characterId);
@@ -386,13 +403,17 @@ function refreshShowcaseCharacter() {
   document.querySelectorAll(".char-token").forEach((el) => {
     el.classList.toggle("active", el.dataset.id === save.characterId);
   });
+  requestAnimationFrame(updateCharMarker);
 }
 
 // --- BUILD 3D HOLE ---
+const _wallMats = {
+  marble: new THREE.MeshStandardMaterial({ color: 0xeae6dc, roughness: 0.50, metalness: 0.08 }),
+  timber: new THREE.MeshStandardMaterial({ color: 0x6f4323, roughness: 0.75, metalness: 0.04 }),
+  stone: new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.78, metalness: 0.06 }),
+};
 function getWallMaterial(style) {
-  if (style === "marble") return new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.45, metalness: 0.12 });
-  if (style === "timber") return new THREE.MeshStandardMaterial({ color: 0x7c4a26, roughness: 0.72, metalness: 0.05 });
-  return new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.78, metalness: 0.08 });
+  return _wallMats[style] || _wallMats.stone;
 }
 
 function loadHole(idx) {
@@ -476,29 +497,32 @@ function loadHole(idx) {
     }
   }
 
-  // 2. Walls (curbs & rails)
-  for (const w of hole.walls) {
-    const [x1, z1, x2, z2, style] = w;
-    const dx = x2 - x1;
-    const dz = z2 - z1;
-    const len = Math.hypot(dx, dz);
-    if (len < 0.05) continue;
-    const midX = (x1 + x2) * 0.5;
-    const midZ = (z1 + z2) * 0.5;
-    const baseY = Math.max(
-      sampleSurface(hole, x1, z1).y,
-      sampleSurface(hole, x2, z2).y,
-      sampleSurface(hole, midX, midZ).y
-    );
-    const mesh = new THREE.Mesh(
-      new THREE.BoxGeometry(len + 0.26, 0.46, 0.26),
-      getWallMaterial(style)
-    );
-    mesh.position.set(midX, baseY + 0.20, midZ);
-    mesh.rotation.y = -Math.atan2(dz, dx);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    holeGroup.add(mesh);
+  // 2. Walls (curbs & rails) — single InstancedMesh per hole for 60 FPS!
+  const wallMat = getWallMaterial(hole.wallStyle);
+  const wallH = 0.44;
+  const wallT = 0.28;
+  if (hole.walls.length > 0) {
+    const unitBox = new THREE.BoxGeometry(1, 1, 1);
+    const wallInst = new THREE.InstancedMesh(unitBox, wallMat, hole.walls.length);
+    const wd = new THREE.Object3D();
+    for (let wi = 0; wi < hole.walls.length; wi++) {
+      const w = hole.walls[wi];
+      const dx = w[2] - w[0];
+      const dz = w[3] - w[1];
+      const len = Math.hypot(dx, dz) + wallT;
+      const mx = (w[0] + w[2]) * 0.5;
+      const mz = (w[1] + w[3]) * 0.5;
+      const wy = sampleSurface(hole, mx, mz).y;
+      wd.position.set(mx, wy + wallH * 0.5 - 0.04, mz);
+      wd.rotation.set(0, -Math.atan2(dz, dx), 0);
+      wd.scale.set(len, wallH, wallT);
+      wd.updateMatrix();
+      wallInst.setMatrixAt(wi, wd.matrix);
+    }
+    wallInst.instanceMatrix.needsUpdate = true;
+    wallInst.castShadow = true;
+    wallInst.receiveShadow = true;
+    holeGroup.add(wallInst);
   }
 
   // 3. Bumpers
@@ -598,24 +622,19 @@ function loadHole(idx) {
   activeFlagGroup.add(pole, finial, flagGoldBorder, flagBack, crestFront, crestBack);
   holeGroup.add(activeFlagGroup);
 
-  // 6. Kingsway Mansion, Ian Tumnus Statue Fountain & Narnia Lampposts
-  if (hole.scenery?.mansionPos) {
-    const mansion = buildKingswayMansion();
-    mansion.position.set(...hole.scenery.mansionPos);
-    mansion.rotation.y = hole.scenery.mansionRotY || 0;
-    holeGroup.add(mansion);
-    warmGlow.position.set(hole.scenery.mansionPos[0], 5.5, hole.scenery.mansionPos[2] + 8);
-  }
+  // 6. Ian Tumnus Statue Fountain centerpiece inside the hollow-square mansion courtyard
+  warmGlow.position.set(0, 6.0, -16);
+  const fPos = hole.scenery?.fountainPos || [-12.6, 0, -11.8];
+  const fr = hole.scenery?.fountainRadius || 2.55;
+  activeFountain = buildTumnusFountain(fr);
+  activeFountain.position.set(fPos[0], fPos[1], fPos[2]);
+  holeGroup.add(activeFountain);
+  fountainGlow.position.set(fPos[0], 2.5, fPos[2]);
 
-  if (hole.scenery?.fountainPos) {
-    const fr = hole.scenery.fountainRadius || 2.55;
-    activeFountain = buildTumnusFountain(fr);
-    activeFountain.position.set(...hole.scenery.fountainPos);
-    holeGroup.add(activeFountain);
-    fountainGlow.position.set(hole.scenery.fountainPos[0], 2.5, hole.scenery.fountainPos[2]);
-  }
-
-  for (const lp of hole.scenery?.lampposts || []) {
+  // Courtyard perimeter already has 12 instanced Narnia lampposts; keep at most 1 hero lamppost per hole
+  const lps = hole.scenery?.lampposts || [];
+  if (lps.length > 0) {
+    const lp = lps[0];
     const lamp = buildLamppost(!!lp[2]);
     lamp.position.set(lp[0], 0, lp[1]);
     holeGroup.add(lamp);
@@ -624,23 +643,7 @@ function loadHole(idx) {
   // 7. Per-Hole Estate Garden Theming (flower beds, topiaries, hedges, arches, Blackcard medallion)
   const th = hole.theme;
   if (th) {
-    for (const fb of th.flowerBeds || []) {
-      const bed = buildFlowerBed(fb[2], fb[3], th.flowerColors);
-      bed.position.set(fb[0], -0.14, fb[1]);
-      bed.rotation.y = fb[4] || 0;
-      holeGroup.add(bed);
-    }
-    for (const tp of th.topiaries || []) {
-      const top = buildTopiary(th.hedgeColor, th.flowerColors[0]);
-      top.position.set(tp[0], -0.14, tp[1]);
-      holeGroup.add(top);
-    }
-    for (const hg of th.hedges || []) {
-      const hMesh = buildGardenHedge(hg[2], th.hedgeColor);
-      hMesh.position.set(hg[0], -0.14, hg[1]);
-      hMesh.rotation.y = hg[3] || 0;
-      holeGroup.add(hMesh);
-    }
+    holeGroup.add(buildHoleGardenBatch(th));
     if (th.arch) {
       const arch = buildGardenArch(th.arch.span, th.flowerColors[0]);
       arch.position.set(th.arch.x, -0.14, th.arch.z);
@@ -664,7 +667,7 @@ function loadHole(idx) {
     golfer.hop = 0;
     placeCharacterBesideBall(ddx / dl, ddz / dl, true);
   }
-  activePlayerMesh.scale.setScalar(0.88);
+  activePlayerMesh.scale.setScalar(1.85);
   holeGroup.add(activePlayerMesh);
 
   syncBallMesh();
@@ -777,14 +780,14 @@ function placeCharacterBesideBall(dirX, dirZ, instant) {
   const px = -fz, pz = fx;
   let best = null;
   for (const side of [golfer.side, -golfer.side]) {
-    for (const off of [0.62, 0.56, 0.72]) {
-      // slightly behind the ball so the putter reaches it
-      const x = ball.x + px * side * off - fx * 0.12;
-      const z = ball.z + pz * side * off - fz * 0.12;
+    for (const off of [1.02, 0.90, 1.15]) {
+      // slightly behind the ball so the 1.85x character's putter rests cleanly beside the ball
+      const x = ball.x + px * side * off - fx * 0.18;
+      const z = ball.z + pz * side * off - fz * 0.18;
       const score = golferSpotScore(hole, x, z);
       const bias = side === golfer.side ? 0.08 : 0;
       if (!best || score + bias > best.score) best = { x, z, side, score: score + bias };
-      if (score >= 0.5) break;
+      if (score >= 0.55) break;
     }
     if (best && best.score >= 0.5) break;
   }
@@ -860,6 +863,10 @@ function executeShot(dirX, dirZ, power) {
   strokes++;
   sound.putt(power);
   updateHUD();
+  hudStrokes.classList.remove("stamped");
+  void hudStrokes.offsetWidth;
+  hudStrokes.classList.add("stamped");
+  setTimeout(() => hudStrokes.classList.remove("stamped"), 220);
   hideAimVisuals();
 
   // Position character subtly swinging putter
@@ -1037,58 +1044,54 @@ function snapCameraToBall() {
 
 // Title screen: fit the character + pedestal fully inside the open window
 // between the logo lockup (top) and the character dock (bottom).
-const _tb = new THREE.Box3();
 const _tv = new THREE.Vector3();
+const _titlePts = [];
+{
+  const R = 1.15;
+  for (const y of [-0.02, 0.24, 2.75]) {
+    for (let i = 0; i < 10; i++) {
+      const t = (i / 10) * Math.PI * 2;
+      _titlePts.push([Math.cos(t) * R, y, Math.sin(t) * R]);
+    }
+  }
+  _titlePts.push([0, 2.95, 0]);
+}
 let titleViewShift = 0;
 function updateTitleCamera() {
-  const a = Math.sin(elapsed * 0.22) * 0.10;
+  const a = Math.sin(elapsed * 0.20) * 0.09;
   const W = window.innerWidth, H = window.innerHeight;
-  const portrait = H >= W;
-  const dist = portrait ? 8.6 : 7.2;
+  const sideLayout = (W / H) >= 1.1;
+  const dist = sideLayout ? (H <= 520 ? 7.9 : 8.4) : 9.4;
   camera.clearViewOffset();
-  camera.position.set(Math.sin(a) * dist, 2.9, Math.cos(a) * dist);
-  camera.lookAt(0, 1.25, 0);
+  camera.position.set(Math.sin(a) * dist, 3.15, Math.cos(a) * dist);
+  camera.lookAt(0, 1.4, -2.5);
   camera.updateMatrixWorld(true);
 
   const logo = document.querySelector(".logo-lockup");
-  const dock = document.querySelector(".char-dock");
+  const dock = document.querySelector(".club-board");
   if (!logo || !dock || !showcaseCharMesh) return;
   let topLimit = logo.getBoundingClientRect().bottom + 14;
-  let botLimit = dock.getBoundingClientRect().top - 12;
-  const sideLayout = !portrait && H <= 520;
+  let botLimit = dock.getBoundingClientRect().top - 14;
   let hShift = 0;
   if (sideLayout) {
-    // landscape: character sits in the open area left of the right-hand dock
-    topLimit = 10;
-    botLimit = H - 10;
+    topLimit = H <= 520 ? 28 : 76;
+    botLimit = H - (H <= 520 ? 12 : 28);
     const dockLeft = dock.getBoundingClientRect().left;
-    hShift = (dockLeft / 2) - (W / 2); // negative = move image left
+    hShift = (dockLeft * 0.50) - (W * 0.50);
   }
   if (botLimit - topLimit < 80) return;
 
-  // Measure projected vertical extent of pedestal + character (character rotates, so use a radius)
-  _tb.setFromObject(showcaseGroup);
-  const pts = [];
-  const R = 1.05; // horizontal radius covering character + putter while rotating
-  for (const y of [-0.02, 0.24, 2.35]) {
-    for (let i = 0; i < 12; i++) {
-      const t = (i / 12) * Math.PI * 2;
-      pts.push([Math.cos(t) * R, y, Math.sin(t) * R]);
-    }
-  }
-  // include tall hats / crown
-  pts.push([0, 2.5, 0]);
   let minY = Infinity, maxY = -Infinity;
-  for (const p of pts) {
+  for (let i = 0; i < _titlePts.length; i++) {
+    const p = _titlePts[i];
     _tv.set(p[0], p[1], p[2]).project(camera);
     const sy = (-_tv.y * 0.5 + 0.5) * H;
-    minY = Math.min(minY, sy);
-    maxY = Math.max(maxY, sy);
+    if (sy < minY) minY = sy;
+    if (sy > maxY) maxY = sy;
   }
   const want = (topLimit + botLimit) / 2;
   const have = (minY + maxY) / 2;
-  // shift the rendered image so the subject centers in the open window
-  const shift = want - have; // px downwards
+  const shift = want - have;
   if (Math.abs(shift) > 0.5 || Math.abs(hShift) > 0.5) {
     camera.setViewOffset(W, H, -hShift, -shift, W, H);
   }
@@ -1127,8 +1130,8 @@ function updateCamera(dt) {
     camTargetLook.set(bb.cx, 0, bb.cz);
   } else {
     const yaw = cameraYaw + cameraOrbitOffset;
-    const dist = ball.moving ? 9.0 : 7.8;
-    const height = (ball.moving ? 7.2 : 6.1) + cameraPitch * 9.0;
+    const dist = ball.moving ? 9.8 : 8.8;
+    const height = (ball.moving ? 7.7 : 6.6) + cameraPitch * 9.0;
     const d = dist * (1 - cameraPitch * 0.35);
     camTargetPos.set(
       ball.x + Math.sin(yaw) * d,
@@ -1188,11 +1191,13 @@ function onBallSunk() {
     if (mode !== "sunk") return;
     hcBadge.textContent = label;
     hcHoleTitle.textContent = `Hole ${hole.id} · ${hole.name}`;
-    hcStars.textContent = earnedStars > 0 ? "★".repeat(earnedStars) + "☆".repeat(3 - earnedStars) : "☆☆☆";
+    const starSvg = (filled) => '<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M12 3.2 14.6 8.5 20.5 9.3 16.2 13.4 17.3 19.2 12 16.4 6.7 19.2 7.8 13.4 3.5 9.3 9.4 8.5z" fill="' + (filled ? '#9E1F24' : 'none') + '" stroke="' + (filled ? '#161A18' : '#B59457') + '" stroke-width="1.6" stroke-linejoin="miter"/></svg>';
+    hcStars.innerHTML = [0, 1, 2].map((i) => starSvg(i < earnedStars)).join("");
     hcStrokes.textContent = String(strokes);
     hcPar.textContent = String(hole.par);
     hcTotal.textContent = getRoundVsPar();
-    btnNextHole.textContent = holeIndex === HOLES.length - 1 ? "VIEW FINAL SCORECARD" : "NEXT HOLE →";
+    if (btnNextHoleLabel) btnNextHoleLabel.textContent = holeIndex === HOLES.length - 1 ? "VIEW FINAL SCORECARD" : "NEXT HOLE \u2192";
+    aimHint.classList.add("hidden");
     hcModal.classList.remove("hidden");
   }, 950);
 }
@@ -1219,10 +1224,12 @@ function renderCharPills() {
     b.title = c.name;
     b.innerHTML = CHAR_EMBLEMS[c.id] || "";
     b.addEventListener("click", () => {
+      const oldIdx = CHARACTERS.findIndex((x) => x.id === save.characterId);
+      const newIdx = CHARACTERS.findIndex((x) => x.id === c.id);
       sound.uiClick();
       save.characterId = c.id;
       writeSave(save);
-      refreshShowcaseCharacter();
+      refreshShowcaseCharacter(newIdx >= oldIdx ? 1 : -1);
     });
     charPillsEl.appendChild(b);
   }
@@ -1234,7 +1241,7 @@ function cycleChar(delta) {
   const next = (curIdx + delta + CHARACTERS.length) % CHARACTERS.length;
   save.characterId = CHARACTERS[next].id;
   writeSave(save);
-  refreshShowcaseCharacter();
+  refreshShowcaseCharacter(delta >= 0 ? 1 : -1);
 }
 
 function startPlaying(startHoleIdx = 0, resetRound = true) {
@@ -1287,6 +1294,7 @@ function renderScorecard() {
       else if (d === 0) mark = " mk-par";
       else mark = " mk-bogey";
     }
+    row.style.animationDelay = (i * 40) + "ms";
     row.title = h.name;
     row.innerHTML =
       '<span class="sc-hole"><span class="sc-h">' + h.id + '</span></span>' +
@@ -1301,20 +1309,17 @@ function renderScorecard() {
 
   scRoundTotal.textContent = played > 0 ? `${sum} (${getRoundVsPar()})` : "—";
   scBestRound.textContent = save.bestRound !== null ? `${save.bestRound} (${formatVsPar(save.bestVsPar || 0)})` : "—";
-  scStars.textContent = "★ " + save.stars;
+  scStars.textContent = String(save.stars);
 }
 
 function renderLocker() {
-  lockerStarsEl.textContent = "★ " + save.stars;
+  lockerStarsEl.textContent = save.stars + (save.stars === 1 ? " STAR" : " STARS");
   lockerTrailsEl.innerHTML = "";
   for (const t of TRAILS) {
     const unlocked = save.stars >= t.cost;
     const btn = document.createElement("button");
-    btn.className = "locker-item" + (save.trailId === t.id ? " selected" : "") + (!unlocked ? " locked" : "");
-    btn.innerHTML = `
-      <div class="locker-item-title">${t.name}</div>
-      <div class="locker-item-sub">${unlocked ? (save.trailId === t.id ? "Equipped" : t.desc) : "Unlock at ★ " + t.cost}</div>
-    `;
+    btn.className = "locker-item" + (save.trailId === t.id ? " equipped" : "") + (!unlocked ? " locked" : "");
+    btn.innerHTML = `<strong>${t.name}</strong><span>${unlocked ? (save.trailId === t.id ? "Equipped" : t.desc) : "Unlock at " + t.cost + " stars"}</span>`;
     btn.addEventListener("click", () => {
       if (!unlocked) return;
       sound.uiClick();
@@ -1329,11 +1334,8 @@ function renderLocker() {
   for (const p of PUTTERS) {
     const unlocked = save.stars >= p.cost;
     const btn = document.createElement("button");
-    btn.className = "locker-item" + (save.putterId === p.id ? " selected" : "") + (!unlocked ? " locked" : "");
-    btn.innerHTML = `
-      <div class="locker-item-title">${p.name}</div>
-      <div class="locker-item-sub">${unlocked ? (save.putterId === p.id ? "Equipped" : p.desc) : "Unlock at ★ " + p.cost}</div>
-    `;
+    btn.className = "locker-item" + (save.putterId === p.id ? " equipped" : "") + (!unlocked ? " locked" : "");
+    btn.innerHTML = `<strong>${p.name}</strong><span>${unlocked ? (save.putterId === p.id ? "Equipped" : p.desc) : "Unlock at " + p.cost + " stars"}</span>`;
     btn.addEventListener("click", () => {
       if (!unlocked) return;
       sound.uiClick();
@@ -1443,9 +1445,9 @@ function handleViewportChange() {
   camera.clearViewOffset();
   // Reframe immediately after rotation (no stale lerp from the old aspect)
   if (mode !== "title" && cameraMode !== "overview") {
-    // keep current orbit but snap follow camera to its target on next frames quickly
     cameraSnapFrames = 3;
   }
+  updateCharMarker();
 }
 let cameraSnapFrames = 0;
 window.addEventListener("resize", handleViewportChange);
@@ -1576,6 +1578,20 @@ function animate(now) {
     p.rotation.y += p.userData.ry * dt;
   }
 
+  // Showcase directional turntable flourish
+  if (mode === "title" && showcaseCharMesh && Math.abs(showcaseSpinKick) > 0.01) {
+    showcaseCharMesh.rotation.y += showcaseSpinKick * dt;
+    showcaseSpinKick *= Math.exp(-7.5 * dt);
+  }
+
+  // Keep aim-hint hidden whenever any modal or Hole Complete banner is open
+  {
+    const anyModalOpen = !hcModal.classList.contains("hidden") || !scModal.classList.contains("hidden") || !lockerModal.classList.contains("hidden");
+    if (anyModalOpen || mode !== "playing" || ball.sunk || aim.active) {
+      aimHint.classList.add("hidden");
+    }
+  }
+
   // Pulsing target ring: shows exactly where to grab to putt
   {
     const showReady = (mode === "playing") && !ball.moving && !ball.sunk && !aim.active && cameraMode === "follow"
@@ -1609,6 +1625,11 @@ requestAnimationFrame(animate);
 
 // Debug / Automated Verification API
 window.__MMP_DEBUG__ = {
+  getRenderInfo: () => ({
+    calls: renderer.info.render.calls,
+    triangles: renderer.info.render.triangles,
+    geometries: renderer.info.memory.geometries,
+  }),
   getState: () => ({
     mode,
     holeIndex,

@@ -1,7 +1,43 @@
 import * as THREE from "../vendor/three.module.min.js";
 
-function stdMat(color, roughness = 0.7, metalness = 0.08, extra = {}) {
+// Material & geometry cache to keep draw calls and GPU memory ultra-low
+const _matCache = new Map();
+function stdMat(color, roughness = 0.7, metalness = 0.08, extra = null) {
+  if (!extra) {
+    const k = color + "_" + roughness + "_" + metalness;
+    let m = _matCache.get(k);
+    if (!m) {
+      m = new THREE.MeshStandardMaterial({ color, roughness, metalness });
+      _matCache.set(k, m);
+    }
+    return m;
+  }
   return new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra });
+}
+
+// Shared reusable dummy for InstancedMesh matrix baking (zero runtime allocation)
+const _dummy = new THREE.Object3D();
+const _tmpColor = new THREE.Color();
+
+function makeInstanced(geo, mat, transforms, colors = null) {
+  const mesh = new THREE.InstancedMesh(geo, mat, transforms.length);
+  for (let i = 0; i < transforms.length; i++) {
+    const t = transforms[i];
+    _dummy.position.set(t.x, t.y, t.z);
+    _dummy.rotation.set(t.rx || 0, t.ry || 0, t.rz || 0);
+    _dummy.scale.set(t.sx ?? 1, t.sy ?? 1, t.sz ?? 1);
+    _dummy.updateMatrix();
+    mesh.setMatrixAt(i, _dummy.matrix);
+    if (colors && colors[i] !== undefined) {
+      _tmpColor.setHex(colors[i]);
+      mesh.setColorAt(i, _tmpColor);
+    }
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  return mesh;
 }
 
 // Shared Blackcard Crest Texture loader
@@ -81,503 +117,353 @@ export function createBoostTexture() {
   return tex;
 }
 
+let _kingswaySignTex = null;
 function makeSignTexture(text) {
+  if (text === "Kingsway" && _kingswaySignTex) return _kingswaySignTex;
   const c = document.createElement("canvas");
   c.width = 256;
   c.height = 64;
   const ctx = c.getContext("2d");
-  ctx.fillStyle = "#111827";
+  ctx.fillStyle = "#161A18";
   ctx.fillRect(0, 0, 256, 64);
-  ctx.strokeStyle = "#f4c542";
+  ctx.strokeStyle = "#B59457";
   ctx.lineWidth = 4;
   ctx.strokeRect(4, 4, 248, 56);
-  ctx.fillStyle = "#f9fafb";
-  ctx.font = "bold 34px system-ui, sans-serif";
+  ctx.fillStyle = "#EAE6DC";
+  ctx.font = "bold 34px Georgia, serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText(text, 128, 34);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
+  if (text === "Kingsway") _kingswaySignTex = tex;
   return tex;
 }
 
-// --- ESTATE GARDEN PROPS ---
+// Shared low-poly prop geometries
+const _leafGeo = new THREE.DodecahedronGeometry(0.24, 0);
+const _bloomGeo = new THREE.IcosahedronGeometry(0.125, 0);
+const _whiteMatForInst = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55, metalness: 0.04 });
+const _leafMatShared = stdMat(0x2d7a46, 0.82, 0.02);
+const _stoneMatShared = stdMat(0xd4d0c5, 0.82, 0.05);
+const _soilMatShared = stdMat(0x4a3222, 0.95, 0.02);
 
-// Vibrant flower bed with stone garden edging + blooming flowers (roses, lavender, marigolds, hydrangeas)
+// --- ESTATE GARDEN PROPS (Instanced for low draw calls) ---
+
 export function buildFlowerBed(width = 3.2, depth = 1.2, colors = [0xe11d48, 0xf59e0b, 0xa855f7]) {
   const g = new THREE.Group();
-  const stoneMat = stdMat(0xcbd5e1, 0.82, 0.06);
-  const soilMat = stdMat(0x4a3222, 0.95, 0.02);
-  const leafMat = stdMat(0x2d7a46, 0.82, 0.02);
 
-  // Stone edging border
-  const border = new THREE.Mesh(new THREE.BoxGeometry(width + 0.28, 0.24, depth + 0.28), stoneMat);
+  const border = new THREE.Mesh(new THREE.BoxGeometry(width + 0.28, 0.24, depth + 0.28), _stoneMatShared);
   border.position.y = 0.10;
   border.receiveShadow = true;
   g.add(border);
 
-  // Rich garden soil
-  const soil = new THREE.Mesh(new THREE.BoxGeometry(width, 0.26, depth), soilMat);
+  const soil = new THREE.Mesh(new THREE.BoxGeometry(width, 0.26, depth), _soilMatShared);
   soil.position.y = 0.12;
   g.add(soil);
 
-  // Lush leafy mounds + colorful flower clusters
-  const cols = Math.max(3, Math.round(width * 2.1));
+  const cols = Math.max(3, Math.round(width * 2.0));
   const rows = Math.max(2, Math.round(depth * 1.8));
-  const flowerMats = colors.map((c) => stdMat(c, 0.55, 0.05, { emissive: c, emissiveIntensity: 0.14 }));
+  const leafTs = [];
+  const bloomTs = [];
+  const bloomCols = [];
+  let idx = 0;
 
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
-      const fx = -width * 0.42 + (cols > 1 ? (c / (cols - 1)) * width * 0.84 : 0) + ((r % 2) * 0.12 - 0.06);
-      const fz = -depth * 0.36 + (rows > 1 ? (r / (rows - 1)) * depth * 0.72 : 0);
-      const bush = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 6), leafMat);
-      bush.scale.set(1.1, 0.7, 1.1);
-      bush.position.set(fx, 0.30, fz);
-      g.add(bush);
-
-      const bloom = new THREE.Mesh(
-        new THREE.DodecahedronGeometry(0.14, 0),
-        flowerMats[(r * cols + c) % flowerMats.length]
-      );
-      bloom.position.set(fx, 0.46 + ((c + r) % 2) * 0.06, fz);
-      g.add(bloom);
+      const lx = -width * 0.42 + (cols > 1 ? (c / (cols - 1)) * width * 0.84 : 0);
+      const lz = -depth * 0.34 + (rows > 1 ? (r / (rows - 1)) * depth * 0.68 : 0);
+      const jx = Math.sin(idx * 3.1) * 0.07;
+      const jz = Math.cos(idx * 2.7) * 0.06;
+      leafTs.push({ x: lx + jx, y: 0.32, z: lz + jz, sx: 1, sy: 0.68, sz: 1 });
+      bloomTs.push({ x: lx + jx, y: 0.48 + (idx % 2) * 0.05, z: lz + jz });
+      bloomCols.push(colors[idx % colors.length]);
+      idx++;
     }
   }
+  g.add(makeInstanced(_leafGeo, _leafMatShared, leafTs));
+  g.add(makeInstanced(_bloomGeo, _whiteMatForInst, bloomTs, bloomCols));
   return g;
 }
 
-// Manicured rounded topiary shrub in a stone garden planter (inspired by Kingsway ref!)
-export function buildTopiary(hedgeColor = 0x2f7d44, accentFlower = 0xf43f5e) {
+const _potGeo = new THREE.CylinderGeometry(0.42, 0.32, 0.56, 10);
+const _potRimGeo = new THREE.CylinderGeometry(0.47, 0.44, 0.10, 10);
+const _topSphere1Geo = new THREE.SphereGeometry(0.48, 10, 8);
+const _topSphere2Geo = new THREE.SphereGeometry(0.32, 10, 8);
+const _accentDotGeo = new THREE.SphereGeometry(0.075, 6, 5);
+
+export function buildTopiary(foliageColor = 0x266f40, accentFlower = 0xf43f5e) {
   const g = new THREE.Group();
-  const stoneMat = stdMat(0xcbd5e1, 0.8, 0.06);
-  const foliageMat = stdMat(hedgeColor, 0.82, 0.02);
-  const bloomMat = stdMat(accentFlower, 0.5, 0.05, { emissive: accentFlower, emissiveIntensity: 0.12 });
+  const hedgeMat = stdMat(foliageColor, 0.82, 0.02);
 
-  const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.32, 0.52, 10), stoneMat);
-  pot.position.y = 0.26;
-  pot.castShadow = true;
-  const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.44, 0.10, 10), stoneMat);
-  rim.position.y = 0.52;
-  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 0.55, 6), stdMat(0x5c3d28, 0.9));
-  stem.position.y = 0.78;
-  const orb1 = new THREE.Mesh(new THREE.SphereGeometry(0.46, 12, 10), foliageMat);
-  orb1.position.y = 1.05;
-  orb1.castShadow = true;
-  const orb2 = new THREE.Mesh(new THREE.SphereGeometry(0.30, 10, 8), foliageMat);
-  orb2.position.y = 1.62;
-  orb2.castShadow = true;
-  g.add(pot, rim, stem, orb1, orb2);
+  const pot = new THREE.Mesh(_potGeo, _stoneMatShared);
+  pot.position.y = 0.28;
+  const potRim = new THREE.Mesh(_potRimGeo, _stoneMatShared);
+  potRim.position.y = 0.56;
+  const s1 = new THREE.Mesh(_topSphere1Geo, hedgeMat);
+  s1.position.y = 0.94;
+  const s2 = new THREE.Mesh(_topSphere2Geo, hedgeMat);
+  s2.position.y = 1.56;
+  g.add(pot, potRim, s1, s2);
 
-  // Subtle flower blossoms tucked into topiary
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * Math.PI * 2 + 0.4;
-    const fl = new THREE.Mesh(new THREE.SphereGeometry(0.08, 6, 6), bloomMat);
-    fl.position.set(Math.cos(a) * 0.42, 1.08 + (i % 2) * 0.12, Math.sin(a) * 0.42);
-    g.add(fl);
+  if (accentFlower) {
+    const flMat = stdMat(accentFlower, 0.5, 0.05);
+    const ts = [];
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + 0.4;
+      ts.push({ x: Math.cos(a) * 0.45, y: 0.95 + (i % 2) * 0.12, z: Math.sin(a) * 0.45 });
+    }
+    g.add(makeInstanced(_accentDotGeo, flMat, ts));
   }
   return g;
 }
 
-// Manicured boxwood garden hedgerow segment
-export function buildGardenHedge(length = 3.2, hedgeColor = 0x2c7440) {
+const _hedgeBallGeo = new THREE.SphereGeometry(0.42, 8, 6);
+
+export function buildGardenHedge(length = 4.0, color = 0x1e5c35) {
   const g = new THREE.Group();
-  const matH = stdMat(hedgeColor, 0.85, 0.02);
-  const base = new THREE.Mesh(new THREE.BoxGeometry(length, 0.72, 0.76), matH);
-  base.position.y = 0.36;
-  base.castShadow = true;
-  base.receiveShadow = true;
-  g.add(base);
-  // Rounded sculpted top puffs
-  const count = Math.max(2, Math.round(length * 1.4));
-  for (let i = 0; i < count; i++) {
-    const px = -length * 0.42 + (count > 1 ? (i / (count - 1)) * length * 0.84 : 0);
-    const puff = new THREE.Mesh(new THREE.SphereGeometry(0.42, 10, 8), matH);
-    puff.scale.set(1.05, 0.62, 0.95);
-    puff.position.set(px, 0.68, 0);
-    g.add(puff);
+  const mat = stdMat(color, 0.86, 0.02);
+  const body = new THREE.Mesh(new THREE.BoxGeometry(length, 0.82, 0.72), mat);
+  body.position.y = 0.41;
+  body.receiveShadow = true;
+  g.add(body);
+
+  const n = Math.max(3, Math.round(length * 1.4));
+  const ts = [];
+  for (let i = 0; i < n; i++) {
+    const lx = -length * 0.44 + (i / (n - 1)) * length * 0.88;
+    ts.push({ x: lx, y: 0.82, z: 0, sx: 1, sy: 0.58, sz: 0.88 });
   }
+  g.add(makeInstanced(_hedgeBallGeo, mat, ts));
   return g;
 }
 
-// Ivy-draped stone estate garden arch (frames holes & walkways beautifully!)
-export function buildGardenArch(span = 4.6, flowerColor = 0xf43f5e) {
+export function buildGardenArch(span = 4.4, flowerColor = 0xe11d48) {
   const g = new THREE.Group();
-  const stoneMat = stdMat(0xd4dce4, 0.78, 0.06);
-  const ivyMat = stdMat(0x276b3b, 0.82, 0.02);
-  const bloomMat = stdMat(flowerColor, 0.5, 0.05, { emissive: flowerColor, emissiveIntensity: 0.16 });
+  const marbleMat = stdMat(0xeae6dc, 0.55, 0.08);
+  const ivyMat = stdMat(0x22683a, 0.82, 0.02);
+  const flowerMat = stdMat(flowerColor, 0.5, 0.05);
+
   const half = span * 0.5;
-
+  const colGeo = new THREE.BoxGeometry(0.44, 3.0, 0.44);
+  const capGeo = new THREE.BoxGeometry(0.58, 0.24, 0.58);
   for (const s of [-1, 1]) {
-    const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.55, 3.0, 0.55), stoneMat);
-    pillar.position.set(s * half, 1.5, 0);
-    pillar.castShadow = true;
-    const cap = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.22, 0.72), stoneMat);
+    const col = new THREE.Mesh(colGeo, marbleMat);
+    col.position.set(s * half, 1.5, 0);
+    const cap = new THREE.Mesh(capGeo, marbleMat);
     cap.position.set(s * half, 3.05, 0);
-    g.add(pillar, cap);
+    g.add(col, cap);
   }
 
-  const arch = new THREE.Mesh(new THREE.TorusGeometry(half, 0.24, 10, 22, Math.PI), stoneMat);
-  arch.position.set(0, 3.05, 0);
-  arch.castShadow = true;
+  const arch = new THREE.Mesh(new THREE.TorusGeometry(half, 0.20, 8, 18, Math.PI), marbleMat);
+  arch.position.set(0, 3.0, 0);
   g.add(arch);
 
-  // Ivy & roses draped along the arch
-  for (let i = 0; i <= 8; i++) {
+  const leafTs = [];
+  const flTs = [];
+  for (let i = 0; i < 9; i++) {
     const a = (i / 8) * Math.PI;
-    const ix = Math.cos(a) * half;
-    const iy = 3.05 + Math.sin(a) * half;
-    const leaf = new THREE.Mesh(new THREE.DodecahedronGeometry(0.28, 0), ivyMat);
-    leaf.position.set(ix, iy, (i % 2 === 0 ? 0.18 : -0.18));
-    g.add(leaf);
+    const ax = Math.cos(a) * half;
+    const ay = 3.0 + Math.sin(a) * half;
+    leafTs.push({ x: ax, y: ay + 0.06, z: (i % 2 === 0 ? 1 : -1) * 0.16 });
     if (i % 2 === 1) {
-      const fl = new THREE.Mesh(new THREE.SphereGeometry(0.11, 7, 7), bloomMat);
-      fl.position.set(ix, iy + 0.12, 0.28);
-      g.add(fl);
+      flTs.push({ x: ax, y: ay + 0.12, z: (i % 2 === 0 ? -1 : 1) * 0.2 });
     }
   }
+  g.add(makeInstanced(_leafGeo, ivyMat, leafTs));
+  g.add(makeInstanced(_bloomGeo, flowerMat, flTs));
   return g;
 }
 
-// Embedded Courtyard Stone & Gold Blackcard Crest Medallion
-export function buildBlackcardMedallion(radius = 1.9) {
+// Flat Courtyard Blackcard University Crest Medallion
+export function buildBlackcardMedallion(radius = 1.45) {
   const g = new THREE.Group();
-  const ring = new THREE.Mesh(
-    new THREE.CylinderGeometry(radius + 0.16, radius + 0.24, 0.08, 32),
-    stdMat(0xd4af37, 0.32, 0.78)
-  );
-  ring.position.y = 0.02;
-  const disc = new THREE.Mesh(
-    new THREE.CylinderGeometry(radius, radius, 0.09, 32),
-    new THREE.MeshStandardMaterial({
-      map: getBlackcardCrestTexture(),
-      roughness: 0.45,
-      metalness: 0.15,
-    })
-  );
-  disc.position.y = 0.03;
-  disc.rotation.y = -Math.PI / 2;
-  g.add(ring, disc);
-  return g;
-}
-
-// Stately BlackcardU Kingsway Mansion (white 4-column facade, red door, warm amber windows, lush garden beds, NO fences)
-export function buildKingswayMansion() {
-  const g = new THREE.Group();
-  const wallMat = stdMat(0xedf1f5, 0.70, 0.05);
-  const trimMat = stdMat(0xffffff, 0.52, 0.06);
-  const roofMat = stdMat(0x2c3847, 0.78, 0.12);
-  const doorMat = stdMat(0xc41e24, 0.42, 0.12);
-  const winGlow = stdMat(0xffc966, 0.22, 0.05, { emissive: 0xffae38, emissiveIntensity: 0.95 });
-  const frameMat = stdMat(0x475569, 0.6, 0.15);
-  const stepMat = stdMat(0xb0b8c2, 0.85, 0.05);
-  const ivyMat = stdMat(0x256f3c, 0.82, 0.02);
-  const bushMat = stdMat(0x348248, 0.84, 0.02);
-
-  // Main 2-story house body
-  const mainBody = new THREE.Mesh(new THREE.BoxGeometry(15.5, 8.2, 8.2), wallMat);
-  mainBody.position.set(0, 4.4, 0);
-  mainBody.castShadow = true;
-  mainBody.receiveShadow = true;
-  g.add(mainBody);
-
-  // Side wing (right)
-  const wing = new THREE.Mesh(new THREE.BoxGeometry(4.4, 6.8, 6.6), wallMat);
-  wing.position.set(9.4, 3.7, -0.5);
-  wing.castShadow = true;
-  g.add(wing);
-
-  // Porch deck + foundation
-  const foundation = new THREE.Mesh(new THREE.BoxGeometry(16.2, 0.9, 11.4), stepMat);
-  foundation.position.set(0, 0.45, 1.3);
-  foundation.receiveShadow = true;
-  g.add(foundation);
-
-  // Stone front steps leading up to the Red Door
-  for (let i = 0; i < 4; i++) {
-    const st = new THREE.Mesh(new THREE.BoxGeometry(4.2 + i * 0.25, 0.22, 0.6), stepMat);
-    st.position.set(0, 0.78 - i * 0.22, 7.1 + i * 0.55);
-    st.receiveShadow = true;
-    g.add(st);
-  }
-
-  // Upper enclosed sunroom overhanging the 4 columns
-  const sunroom = new THREE.Mesh(new THREE.BoxGeometry(15.8, 3.2, 3.2), wallMat);
-  sunroom.position.set(0, 6.9, 5.2);
-  sunroom.castShadow = true;
-  g.add(sunroom);
-
-  // Cornice & roofline
-  const cornice = new THREE.Mesh(new THREE.BoxGeometry(16.6, 0.55, 11.8), trimMat);
-  cornice.position.set(0, 8.65, 1.4);
-  g.add(cornice);
-
-  const roof = new THREE.Mesh(new THREE.ConeGeometry(12.2, 2.2, 4), roofMat);
-  roof.rotation.y = Math.PI / 4;
-  roof.scale.set(1.06, 1.0, 0.78);
-  roof.position.set(0, 9.9, 1.2);
-  g.add(roof);
-
-  // Central cupola on roof
-  const cupola = new THREE.Mesh(new THREE.BoxGeometry(4.0, 1.15, 2.6), trimMat);
-  cupola.position.set(0, 10.6, 1.2);
-  const cupolaRoof = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.28, 3.0), roofMat);
-  cupolaRoof.position.set(0, 11.3, 1.2);
-  g.add(cupola, cupolaRoof);
-
-  // Blackcard University Crest Plaque mounted proudly above the mansion porch!
-  const plaque = new THREE.Mesh(
-    new THREE.CircleGeometry(1.15, 28),
+  const brassMat = stdMat(0xb59457, 0.35, 0.72);
+  const disc = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius + 0.10, 0.08, 28), brassMat);
+  disc.position.y = 0.04;
+  disc.receiveShadow = true;
+  const crest = new THREE.Mesh(
+    new THREE.CircleGeometry(radius * 0.88, 28),
     new THREE.MeshBasicMaterial({ map: getBlackcardCrestTexture(), transparent: true })
   );
-  plaque.position.set(0, 9.0, 7.38);
-  g.add(plaque);
-
-  // 4 Iconic Tall White Columns
-  const colXs = [-6.4, -2.35, 2.35, 6.4];
-  for (const cx of colXs) {
-    const col = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.44, 5.6, 16), trimMat);
-    col.position.set(cx, 3.6, 6.4);
-    col.castShadow = true;
-    const cap = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.32, 1.05), trimMat);
-    cap.position.set(cx, 6.45, 6.4);
-    const base = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.36, 1.05), trimMat);
-    base.position.set(cx, 1.05, 6.4);
-    g.add(col, cap, base);
-  }
-
-  // Iconic Red Front Door + porch lanterns
-  const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(2.3, 3.3, 0.28), trimMat);
-  doorFrame.position.set(0, 2.55, 4.15);
-  const door = new THREE.Mesh(new THREE.BoxGeometry(1.75, 2.95, 0.32), doorMat);
-  door.position.set(0, 2.42, 4.20);
-  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 8), stdMat(0xf4c542, 0.25, 0.85));
-  knob.position.set(0.62, 2.25, 4.40);
-  g.add(doorFrame, door, knob);
-
-  for (const s of [-1, 1]) {
-    const lantern = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.42, 0.24), winGlow);
-    lantern.position.set(s * 1.48, 3.15, 4.35);
-    g.add(lantern);
-  }
-
-  // Warm glowing amber multi-pane upper sunroom windows
-  for (const wx of [-4.4, -0.8, 0.8, 4.4]) {
-    const w = new THREE.Mesh(new THREE.BoxGeometry(2.5, 1.95, 0.16), winGlow);
-    w.position.set(wx, 6.85, 6.82);
-    g.add(w);
-    const mV = new THREE.Mesh(new THREE.BoxGeometry(0.10, 1.98, 0.20), frameMat);
-    mV.position.set(wx, 6.85, 6.84);
-    const mH = new THREE.Mesh(new THREE.BoxGeometry(2.54, 0.10, 0.20), frameMat);
-    mH.position.set(wx, 6.85, 6.84);
-    g.add(mV, mH);
-  }
-
-  // Ground-floor glowing windows
-  for (const wx of [-4.3, 4.3]) {
-    const w = new THREE.Mesh(new THREE.BoxGeometry(1.9, 2.1, 0.16), winGlow);
-    w.position.set(wx, 2.75, 4.18);
-    g.add(w);
-  }
-  for (const wy of [2.6, 5.2]) {
-    const w = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.65, 0.16), winGlow);
-    w.position.set(9.4, wy, 2.86);
-    g.add(w);
-  }
-
-  // Climbing green ivy on right side
-  const ivyClusters = [
-    [7.5, 2.2, 4.2, 0.9], [7.8, 3.4, 4.1, 1.0], [8.2, 4.7, 3.6, 0.95],
-    [8.8, 5.6, 3.0, 0.85], [7.4, 4.5, 4.1, 0.75], [9.9, 4.3, 2.9, 0.8]
-  ];
-  for (const [ix, iy, iz, ir] of ivyClusters) {
-    const iv = new THREE.Mesh(new THREE.DodecahedronGeometry(ir, 1), ivyMat);
-    iv.position.set(ix, iy, iz);
-    iv.scale.set(1.1, 0.9, 0.5);
-    g.add(iv);
-  }
-
-  // Sculpted rounded boxwood bushes & vibrant rose/hydrangea beds framing the front steps!
-  const bushes = [
-    [-4.2, 0.8, 7.6, 0.95], [-5.5, 0.7, 8.0, 0.85], [-3.2, 0.7, 8.4, 0.78],
-    [4.2, 0.8, 7.6, 0.95], [5.5, 0.7, 8.0, 0.85], [3.2, 0.7, 8.4, 0.78],
-    [-6.9, 0.75, 7.2, 0.9], [6.9, 0.75, 7.2, 0.9],
-  ];
-  for (const [bx, by, bz, br] of bushes) {
-    const b = new THREE.Mesh(new THREE.SphereGeometry(br, 12, 10), bushMat);
-    b.scale.set(1.15, 0.85, 1.05);
-    b.position.set(bx, by, bz);
-    b.castShadow = true;
-    g.add(b);
-  }
-
-  // Estate garden flower beds flanking the mansion front steps
-  const bedL = buildFlowerBed(4.4, 1.3, [0xe11d48, 0xf59e0b, 0xec4899]);
-  bedL.position.set(-5.2, 0, 9.6);
-  const bedR = buildFlowerBed(4.4, 1.3, [0xa855f7, 0x38bdf8, 0xf43f5e]);
-  bedR.position.set(5.2, 0, 9.6);
-  g.add(bedL, bedR);
-
+  crest.rotation.x = -Math.PI / 2;
+  crest.position.y = 0.085;
+  g.add(disc, crest);
   return g;
 }
 
-// Iconic Ian Tumnus Statue Fountain (stone basin + shimmering water + faun with red scarf, parcel & umbrella)
+// Keep buildKingswayMansion exported for compatibility (returns a lightweight facade group)
+export function buildKingswayMansion() {
+  const g = new THREE.Group();
+  return g;
+}
+
+// --- ICONIC IAN TUMNUS STATUE FOUNTAIN (Centerpiece) ---
 export function buildTumnusFountain(radius = 2.6) {
   const g = new THREE.Group();
-  const stoneMat = stdMat(0xcbd5e1, 0.76, 0.08);
-  const darkStone = stdMat(0x94a3b8, 0.80, 0.08);
-  const bronzeMat = stdMat(0xb5a78f, 0.46, 0.35);
-  const scarfMat = stdMat(0xc81e1e, 0.52, 0.08);
-  const parcelMat = stdMat(0xa17040, 0.74, 0.04);
-  const umbrellaMat = stdMat(0xe5e7eb, 0.62, 0.08);
-  const waterMat = new THREE.MeshStandardMaterial({
-    color: 0x0ea5e9,
-    emissive: 0x0369a1,
-    emissiveIntensity: 0.72,
-    roughness: 0.12,
-    metalness: 0.25,
+  const stoneMat = stdMat(0xd6d2c7, 0.78, 0.06);
+  const darkStoneMat = stdMat(0xa8a397, 0.84, 0.06);
+  const waterMat = stdMat(0x0ea5e9, 0.12, 0.22, {
+    emissive: 0x0284c7,
+    emissiveIntensity: 0.62,
     transparent: true,
     opacity: 0.92,
   });
+  const bronzeMat = stdMat(0x8e7d69, 0.56, 0.38);
+  const scarfMat = stdMat(0x9e1f24, 0.68, 0.05);
+  const umbMat = stdMat(0xeae6dc, 0.58, 0.08);
 
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.28, 12, 28), stoneMat);
+  // Outer basin rim
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.28, 10, 28), stoneMat);
   rim.rotation.x = Math.PI / 2;
-  rim.position.y = 0.52;
-  rim.castShadow = true;
+  rim.position.y = 0.42;
   rim.receiveShadow = true;
   g.add(rim);
 
-  const basinWall = new THREE.Mesh(new THREE.CylinderGeometry(radius + 0.15, radius + 0.28, 0.55, 24), darkStone);
-  basinWall.position.y = 0.27;
+  const basinWall = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius + 0.14, 0.46, 28), darkStoneMat);
+  basinWall.position.y = 0.23;
   basinWall.receiveShadow = true;
   g.add(basinWall);
 
-  const water = new THREE.Mesh(new THREE.CylinderGeometry(radius - 0.08, radius - 0.08, 0.08, 24), waterMat);
-  water.position.y = 0.46;
+  // Shimmering animated water disc
+  const water = new THREE.Mesh(new THREE.CylinderGeometry(radius - 0.14, radius - 0.14, 0.08, 28), waterMat);
+  water.position.y = 0.39;
   g.add(water);
 
-  // Garden flower ring tucked around fountain base
-  const petalColors = [0xf43f5e, 0xa855f7, 0xf59e0b, 0x38bdf8];
+  // Flower ring around basin base (single InstancedMesh!)
+  const ringColors = [0xe11d48, 0xf59e0b, 0xa855f7, 0x38bdf8];
+  const flTs = [];
+  const flCols = [];
   for (let i = 0; i < 12; i++) {
     const a = (i / 12) * Math.PI * 2;
-    const fl = new THREE.Mesh(
-      new THREE.DodecahedronGeometry(0.14, 0),
-      stdMat(petalColors[i % petalColors.length], 0.55, 0.04)
-    );
-    fl.position.set(Math.cos(a) * (radius + 0.28), 0.16, Math.sin(a) * (radius + 0.28));
-    g.add(fl);
+    flTs.push({ x: Math.cos(a) * (radius + 0.28), y: 0.16, z: Math.sin(a) * (radius + 0.28) });
+    flCols.push(ringColors[i % ringColors.length]);
   }
+  g.add(makeInstanced(_bloomGeo, _whiteMatForInst, flTs, flCols));
 
-  // Central carved pedestal
-  const pedBase = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.98, 0.95, 14), stoneMat);
-  pedBase.position.y = 0.72;
-  const pedBowl = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 0.55, 0.36, 16), stoneMat);
-  pedBowl.position.y = 1.32;
-  const pedTop = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.68, 0.45, 14), darkStone);
-  pedTop.position.y = 1.68;
-  g.add(pedBase, pedBowl, pedTop);
+  // Center tiered pedestal
+  const pedBase = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.88, 0.92, 16), stoneMat);
+  pedBase.position.y = 0.65;
+  pedBase.castShadow = true;
+  const bowl = new THREE.Mesh(new THREE.CylinderGeometry(1.12, 0.56, 0.26, 18), stoneMat);
+  bowl.position.y = 1.18;
+  const upperWater = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.95, 0.06, 18), waterMat);
+  upperWater.position.y = 1.30;
+  const statuePlinth = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.54, 0.36, 14), darkStoneMat);
+  statuePlinth.position.y = 1.48;
+  g.add(pedBase, bowl, upperWater, statuePlinth);
 
-  // Sculpted Ian Tumnus Faun Statue atop pedestal!
-  const statue = new THREE.Group();
-  statue.position.y = 1.90;
+  // --- SCULPTED IAN TUMNUS FAUN STATUE ---
+  const tumnus = new THREE.Group();
+  tumnus.position.y = 1.66;
 
-  const furStone = stdMat(0x96826a, 0.72, 0.22);
   for (const s of [-1, 1]) {
-    const hoof = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.10, 0.14, 8), darkStone);
+    const hoof = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.13, 0.18), darkStoneMat);
     hoof.position.set(s * 0.13, 0.07, 0.02);
-    const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.07, 0.42, 8), furStone);
+    const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.055, 0.44, 7), bronzeMat);
     shin.position.set(s * 0.13, 0.34, -0.02);
     shin.rotation.x = 0.18;
-    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.11, 0.44, 10), furStone);
+    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.075, 0.42, 7), bronzeMat);
     thigh.position.set(s * 0.14, 0.70, 0.03);
     thigh.rotation.x = -0.14;
-    statue.add(hoof, shin, thigh);
+    tumnus.add(hoof, shin, thigh);
   }
 
-  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.20, 0.62, 12), bronzeMat);
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.20, 0.17, 0.62, 10), bronzeMat);
   torso.position.y = 1.18;
-  statue.add(torso);
+  tumnus.add(torso);
 
-  const lArm = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.06, 0.50, 8), bronzeMat);
+  const lArm = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.05, 0.50, 7), bronzeMat);
   lArm.position.set(-0.28, 1.18, 0.12);
-  lArm.rotation.z = 0.42;
-  lArm.rotation.x = -0.35;
-  const rArm = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.06, 0.50, 8), bronzeMat);
+  lArm.rotation.z = 0.38;
+  lArm.rotation.x = -0.4;
+  const rArm = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.05, 0.48, 7), bronzeMat);
   rArm.position.set(0.26, 1.15, 0.10);
   rArm.rotation.z = -0.25;
-  rArm.rotation.x = -0.45;
-  statue.add(lArm, rArm);
+  rArm.rotation.x = -0.35;
+  tumnus.add(lArm, rArm);
 
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.19, 14, 12), bronzeMat);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 10), bronzeMat);
   head.position.set(0, 1.66, 0.03);
-  statue.add(head);
-  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.198, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.48), darkStone);
+  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.19, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), darkStoneMat);
   hair.position.set(0, 1.69, 0.02);
-  statue.add(hair);
+  tumnus.add(head, hair);
 
-  // Iconic Red Scarf
-  const scarfNeck = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.06, 8, 16), scarfMat);
-  scarfNeck.rotation.x = Math.PI / 2;
-  scarfNeck.position.set(0, 1.48, 0.03);
-  const scarfTail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.85, 0.06), scarfMat);
-  scarfTail.position.set(-0.15, 1.06, 0.18);
-  scarfTail.rotation.z = 0.08;
-  statue.add(scarfNeck, scarfTail);
-
-  // Brown twine-tied parcel
-  const parcel = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.28, 0.14), parcelMat);
-  parcel.position.set(0.06, 1.06, 0.25);
-  parcel.rotation.z = -0.08;
-  const twineH = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.03, 0.16), stdMat(0xe7e5e4, 0.8));
-  twineH.position.copy(parcel.position);
-  twineH.rotation.copy(parcel.rotation);
-  const twineV = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.30, 0.16), stdMat(0xe7e5e4, 0.8));
-  twineV.position.copy(parcel.position);
-  twineV.rotation.copy(parcel.rotation);
-  statue.add(parcel, twineH, twineV);
-
-  // Signature Umbrella angled up-left!
-  const umbGroup = new THREE.Group();
-  umbGroup.position.set(-0.36, 1.45, 0.12);
-  umbGroup.rotation.z = 0.62;
-  const umbPole = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 1.15, 8), darkStone);
-  const umbCanopy = new THREE.Mesh(new THREE.ConeGeometry(0.46, 0.42, 10), umbrellaMat);
-  umbCanopy.position.y = 0.42;
-  umbGroup.add(umbPole, umbCanopy);
-  statue.add(umbGroup);
-
-  g.add(statue);
-
-  // Animated water jet droplets around the pedestal
-  const drops = [];
-  const dropGeo = new THREE.SphereGeometry(0.065, 6, 6);
-  const dropMat = new THREE.MeshBasicMaterial({ color: 0xcffafe, transparent: true, opacity: 0.88 });
-  for (let i = 0; i < 16; i++) {
-    const d = new THREE.Mesh(dropGeo, dropMat);
-    const angle = (i / 8) * Math.PI * 2;
-    d.userData = { angle, phase: (i % 8) / 8 + (i >= 8 ? 0.5 : 0) };
-    g.add(d);
-    drops.push(d);
+  for (const s of [-1, 1]) {
+    const horn = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.14, 6), darkStoneMat);
+    horn.position.set(s * 0.09, 1.86, 0.04);
+    horn.rotation.z = -s * 0.28;
+    horn.rotation.x = 0.12;
+    tumnus.add(horn);
   }
 
-  g.userData.update = (t) => {
-    water.position.y = 0.46 + Math.sin(t * 2.6) * 0.018;
-    for (const d of drops) {
-      const p = (t * 0.9 + d.userData.phase) % 1;
-      const r = 0.52 + p * (radius - 0.85);
-      const y = 1.42 + Math.sin(p * Math.PI) * 0.72 - p * 0.92;
-      d.position.set(Math.cos(d.userData.angle) * r, y, Math.sin(d.userData.angle) * r);
-      const sc = Math.sin(p * Math.PI);
-      d.scale.setScalar(Math.max(0.2, sc));
+  // Iconic Red Scarf
+  const scarfNeck = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.055, 8, 14), scarfMat);
+  scarfNeck.rotation.x = Math.PI / 2;
+  scarfNeck.position.set(0, 1.48, 0.03);
+  const scarfTail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.44, 0.05), scarfMat);
+  scarfTail.position.set(-0.15, 1.06, 0.18);
+  scarfTail.rotation.z = 0.18;
+  tumnus.add(scarfNeck, scarfTail);
+
+  // Small wrapped Narnia parcel
+  const parcel = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.20, 0.18), stdMat(0x9a7554, 0.8));
+  parcel.position.set(0.06, 1.06, 0.25);
+  const stringV = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.21, 0.19), umbMat);
+  stringV.position.copy(parcel.position);
+  const stringH = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.03, 0.19), umbMat);
+  stringH.position.copy(parcel.position);
+  tumnus.add(parcel, stringV, stringH);
+
+  // Iconic Umbrella held over shoulder
+  const umbGroup = new THREE.Group();
+  umbGroup.position.set(-0.36, 1.45, 0.12);
+  umbGroup.rotation.z = 0.45;
+  umbGroup.rotation.x = -0.15;
+  const uShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.15, 6), darkStoneMat);
+  uShaft.position.y = 0.25;
+  const uCanopy = new THREE.Mesh(new THREE.ConeGeometry(0.46, 0.22, 10), umbMat);
+  uCanopy.position.y = 0.82;
+  umbGroup.add(uShaft, uCanopy);
+  tumnus.add(umbGroup);
+
+  g.add(tumnus);
+
+  // Animated water droplets (single InstancedMesh instead of 10 individual meshes!)
+  const dropGeo = new THREE.SphereGeometry(0.06, 6, 5);
+  const dropMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe });
+  const dropCount = 10;
+  const dropMesh = new THREE.InstancedMesh(dropGeo, dropMat, dropCount);
+  const dropData = [];
+  for (let i = 0; i < dropCount; i++) {
+    dropData.push({ angle: (i / dropCount) * Math.PI * 2, phase: (i / dropCount) * Math.PI * 2 });
+  }
+  g.add(dropMesh);
+
+  g.userData.updateFountain = (time) => {
+    water.position.y = 0.39 + Math.sin(time * 2.6) * 0.014;
+    waterMat.emissiveIntensity = 0.54 + Math.sin(time * 3.1) * 0.12;
+    for (let i = 0; i < dropCount; i++) {
+      const dd = dropData[i];
+      const p = (time * 1.4 + dd.phase) % 1;
+      const r = 0.95 + p * (radius - 1.18);
+      const y = 1.32 + Math.sin(p * Math.PI) * 0.34 - p * 0.92;
+      _dummy.position.set(Math.cos(dd.angle) * r, y, Math.sin(dd.angle) * r);
+      _dummy.rotation.set(0, 0, 0);
+      _dummy.scale.setScalar(1);
+      _dummy.updateMatrix();
+      dropMesh.setMatrixAt(i, _dummy.matrix);
     }
+    dropMesh.instanceMatrix.needsUpdate = true;
   };
 
   return g;
 }
 
-// Narnia-style warm lamppost (optional "Kingsway" sign)
+// --- NARNIA-STYLE KINGSWAY LAMPPOST (for individual hole accents) ---
 export function buildLamppost(withKingswaySign = false) {
   const g = new THREE.Group();
-  const ironMat = stdMat(0x181c22, 0.45, 0.65);
+  const ironMat = stdMat(0x161a18, 0.45, 0.65);
   const glowMat = stdMat(0xffd275, 0.15, 0.05, { emissive: 0xffb336, emissiveIntensity: 1.4 });
 
   const base = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.24, 0.55, 8), ironMat);
@@ -603,7 +489,6 @@ export function buildLamppost(withKingswaySign = false) {
   return g;
 }
 
-// Lush estate garden tree
 export function buildEstateTree(scale = 1.0) {
   const g = new THREE.Group();
   const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.34, 1.8, 7), stdMat(0x5a3e2b, 0.9, 0.02));
@@ -617,71 +502,411 @@ export function buildEstateTree(scale = 1.0) {
   return g;
 }
 
-// Build golden-twilight enchanted estate garden backdrop (rich & readable, NO fences!)
+// ============================================================================
+// GRAND HOLLOW-SQUARE KINGSWAY MANSION INNER COURTYARD (Instanced for 60 FPS!)
+// Encloses all 12 holes (bounds X[-8.6,8.6] Z[-12.4,11.8]) inside a 44x44
+// manicured garden courtyard surrounded on all 4 sides by classical colonnades.
+// ============================================================================
 export function buildWorldBackdrop(scene) {
   const g = new THREE.Group();
 
-  // Lush open estate garden lawn (NO fences!)
-  const ground = new THREE.Mesh(
-    new THREE.CircleGeometry(145, 48),
-    stdMat(0x245d3a, 0.90, 0.02)
-  );
+  // --- Materials ---
+  const lawnMat = stdMat(0x215836, 0.90, 0.02);
+  const limestoneMat = stdMat(0xb8b4a8, 0.90, 0.03);
+  const stuccoMat = stdMat(0xeae6dc, 0.72, 0.04);
+  const trimMat = stdMat(0xdad4c6, 0.62, 0.06);
+  const roofMat = stdMat(0x252d36, 0.80, 0.14);
+  const darkIronMat = stdMat(0x161a18, 0.48, 0.62);
+  const redDoorMat = stdMat(0x9e1f24, 0.42, 0.14);
+  const brassMat = stdMat(0xb59457, 0.32, 0.78);
+  const windowGlowMat = stdMat(0xffd27a, 0.22, 0.04, { emissive: 0xffa938, emissiveIntensity: 0.85 });
+  const lampGlowMat = stdMat(0xffd882, 0.15, 0.05, { emissive: 0xffb336, emissiveIntensity: 1.45 });
+  const hedgeMat = stdMat(0x183f28, 0.86, 0.02);
+  const ivyMat = stdMat(0x1d5432, 0.86, 0.02);
+  const pineMat = stdMat(0x1b5233, 0.88, 0.02);
+  const trunkMat = stdMat(0x523927, 0.92, 0.02);
+
+  // 1. Courtyard & outer estate lawn
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(180, 180), lawnMat);
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -0.18;
   ground.receiveShadow = true;
   g.add(ground);
 
-  // Crushed-limestone circular garden promenade + cross walkways
-  const limestoneMat = stdMat(0xa8aeb6, 0.92, 0.02);
-  const pathRing = new THREE.Mesh(new THREE.RingGeometry(15.2, 19.5, 44), limestoneMat);
-  pathRing.rotation.x = -Math.PI / 2;
-  pathRing.position.y = -0.16;
-  g.add(pathRing);
+  // 2. Limestone courtyard perimeter promenade + cross walkways
+  const R_IN = 22.0;    // Inner colonnade wall distance from (0,0)
+  const WALK_R = 17.5;  // Limestone promenade center radius
+  const walkGeoNS = new THREE.PlaneGeometry(38.5, 3.0);
+  const walkGeoEW = new THREE.PlaneGeometry(3.0, 38.5);
+  for (const s of [-1, 1]) {
+    const wNS = new THREE.Mesh(walkGeoNS, limestoneMat);
+    wNS.rotation.x = -Math.PI / 2;
+    wNS.position.set(0, -0.16, s * WALK_R);
+    wNS.receiveShadow = true;
+    const wEW = new THREE.Mesh(walkGeoEW, limestoneMat);
+    wEW.rotation.x = -Math.PI / 2;
+    wEW.position.set(s * WALK_R, -0.16, 0);
+    wEW.receiveShadow = true;
+    g.add(wNS, wEW);
+  }
+  const crossNS = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 42), limestoneMat);
+  crossNS.rotation.x = -Math.PI / 2;
+  crossNS.position.set(0, -0.165, 0);
+  const crossEW = new THREE.Mesh(new THREE.PlaneGeometry(42, 3.2), limestoneMat);
+  crossEW.rotation.x = -Math.PI / 2;
+  crossEW.position.set(0, -0.165, 0);
+  g.add(crossNS, crossEW);
 
-  const walk1 = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 48), limestoneMat);
-  walk1.rotation.x = -Math.PI / 2;
-  walk1.position.set(0, -0.165, -2);
-  const walk2 = new THREE.Mesh(new THREE.PlaneGeometry(46, 3.4), limestoneMat);
-  walk2.rotation.x = -Math.PI / 2;
-  walk2.position.set(0, -0.165, -2);
-  g.add(walk1, walk2);
+  // 3. Four Classical Mansion Wings forming a continuous Hollow Square
+  // Each wing: inner face at +/- 22.0 (colonnade porch extends inward to +/- 19.6), body depth 7.5 (22..29.5)
+  const WING_LEN = 45.0;
+  const WING_H = 8.4;
+  const WING_D = 7.5;
+  const WALL_C = R_IN + WING_D * 0.5; // 25.75
+  const PORCH_Z = R_IN - 2.2;         // 19.8 (where the colonnade columns stand)
 
-  // Warm golden-twilight crescent/full moon + soft stars
+  const wingWallGeo = new THREE.BoxGeometry(WING_LEN, WING_H, WING_D);
+  const corniceGeo = new THREE.BoxGeometry(WING_LEN + 2.0, 0.55, WING_D + 3.2);
+  const porchFloorGeo = new THREE.BoxGeometry(WING_LEN, 0.42, 2.8);
+  const roofGeo = new THREE.BoxGeometry(WING_LEN + 1.4, 2.2, WING_D + 2.0);
+  const roofTopGeo = new THREE.BoxGeometry(WING_LEN - 2.0, 1.35, WING_D - 1.6);
+
+  // 4 wings: North (z=-), South (z=+), East (x=+), West (x=-)
+  const wingSpecs = [
+    { x: 0, z: -WALL_C, ry: 0, isNorth: true },
+    { x: 0, z: WALL_C, ry: Math.PI, isNorth: false },
+    { x: WALL_C, z: 0, ry: -Math.PI / 2, isNorth: false },
+    { x: -WALL_C, z: 0, ry: Math.PI / 2, isNorth: false },
+  ];
+
+  const colShaftTs = [];
+  const colBaseTs = [];
+  const colCapTs = [];
+  const winPaneTs = [];
+  const winFrameTs = [];
+  const ivyTs = [];
+  const lampBaseTs = [];
+  const lampPoleTs = [];
+  const lampBarTs = [];
+  const lampGlassTs = [];
+  const lampCapTs = [];
+  const hedgeTs = [];
+  const topPotTs = [];
+  const topS1Ts = [];
+  const topS2Ts = [];
+  const bedBorderTs = [];
+  const bedSoilTs = [];
+  const bedLeafTs = [];
+  const bedBloomTs = [];
+  const bedBloomCols = [];
+
+  for (const w of wingSpecs) {
+    const wg = new THREE.Group();
+    wg.position.set(w.x, 0, w.z);
+    wg.rotation.y = w.ry;
+
+    // Main stucco wing body
+    const body = new THREE.Mesh(wingWallGeo, stuccoMat);
+    body.position.set(0, WING_H * 0.5, 0);
+    body.receiveShadow = true;
+    wg.add(body);
+
+    // Colonnade porch floor (faces +Z in wing-local space = inward toward courtyard!)
+    const pFloor = new THREE.Mesh(porchFloorGeo, trimMat);
+    pFloor.position.set(0, 0.21, WING_D * 0.5 + 1.2);
+    pFloor.receiveShadow = true;
+    wg.add(pFloor);
+
+    // Classical cornice overhanging the colonnade
+    const cornice = new THREE.Mesh(corniceGeo, trimMat);
+    cornice.position.set(0, WING_H + 0.24, 1.1);
+    wg.add(cornice);
+
+    // Stepped dark slate hipped roofline
+    const roof1 = new THREE.Mesh(roofGeo, roofMat);
+    roof1.position.set(0, WING_H + 1.55, 0.5);
+    const roof2 = new THREE.Mesh(roofTopGeo, roofMat);
+    roof2.position.set(0, WING_H + 3.25, 0.2);
+    wg.add(roof1, roof2);
+
+    // Iconic North Main Wing: Grand Portico, Crimson Red Double Doors & Limestone Steps
+    if (w.isNorth) {
+      // Triangular/stepped portico pediment
+      const ped1 = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.9, 3.6), trimMat);
+      ped1.position.set(0, WING_H + 0.95, WING_D * 0.5 + 1.2);
+      const ped2 = new THREE.Mesh(new THREE.BoxGeometry(8.2, 0.95, 3.2), trimMat);
+      ped2.position.set(0, WING_H + 1.85, WING_D * 0.5 + 1.1);
+      const ped3 = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.85, 2.8), trimMat);
+      ped3.position.set(0, WING_H + 2.7, WING_D * 0.5 + 1.0);
+      wg.add(ped1, ped2, ped3);
+
+      // Front steps descending into courtyard
+      for (let st = 0; st < 3; st++) {
+        const step = new THREE.Mesh(new THREE.BoxGeometry(6.8 + st * 0.6, 0.16, 0.55), trimMat);
+        step.position.set(0, 0.34 - st * 0.14, WING_D * 0.5 + 2.75 + st * 0.5);
+        wg.add(step);
+      }
+
+      // Crimson Red Double Front Doors
+      const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(3.4, 4.1, 0.28), trimMat);
+      doorFrame.position.set(0, 2.45, WING_D * 0.5 + 0.08);
+      const doorL = new THREE.Mesh(new THREE.BoxGeometry(1.42, 3.72, 0.32), redDoorMat);
+      doorL.position.set(-0.76, 2.30, WING_D * 0.5 + 0.14);
+      const doorR = new THREE.Mesh(new THREE.BoxGeometry(1.42, 3.72, 0.32), redDoorMat);
+      doorR.position.set(0.76, 2.30, WING_D * 0.5 + 0.14);
+      const knobL = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 6), brassMat);
+      knobL.position.set(-0.18, 2.15, WING_D * 0.5 + 0.34);
+      const knobR = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 6), brassMat);
+      knobR.position.set(0.18, 2.15, WING_D * 0.5 + 0.34);
+      wg.add(doorFrame, doorL, doorR, knobL, knobR);
+
+      // Warm entrance sconces flanking red double doors
+      for (const s of [-1, 1]) {
+        const sc = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.54, 0.22), lampGlowMat);
+        sc.position.set(s * 2.25, 3.15, WING_D * 0.5 + 0.22);
+        wg.add(sc);
+      }
+
+      // Prominent "Kingsway" street sign on right front lamppost
+      const kSign = new THREE.Mesh(
+        new THREE.BoxGeometry(1.45, 0.34, 0.06),
+        new THREE.MeshBasicMaterial({ map: makeSignTexture("Kingsway") })
+      );
+      kSign.position.set(6.2, 3.35, WING_D * 0.5 + 4.4);
+      wg.add(kSign);
+    }
+
+    g.add(wg);
+
+    // Helper to convert wing-local (lx, ly, lz) -> world space
+    const cosY = Math.cos(w.ry);
+    const sinY = Math.sin(w.ry);
+    const toWorld = (lx, ly, lz) => ({
+      x: w.x + lx * cosY + lz * sinY,
+      y: ly,
+      z: w.z - lx * sinY + lz * cosY,
+      ry: w.ry,
+    });
+
+    // Colonnade columns along the entire wing (12 columns per wing = 48 columns instanced!)
+    const colXs = [-19.5, -16.0, -12.5, -9.0, -5.5, -2.5, 2.5, 5.5, 9.0, 12.5, 16.0, 19.5];
+    for (const cx of colXs) {
+      const pShaft = toWorld(cx, 4.35, WING_D * 0.5 + 2.15);
+      colShaftTs.push(pShaft);
+      colBaseTs.push(toWorld(cx, 0.52, WING_D * 0.5 + 2.15));
+      colCapTs.push(toWorld(cx, 8.15, WING_D * 0.5 + 2.15));
+    }
+
+    // Glowing warm amber sunroom windows (ground + upper floor)
+    const winXs = [-17.5, -14.0, -10.5, -7.0, -4.0, 4.0, 7.0, 10.5, 14.0, 17.5];
+    for (const wx of winXs) {
+      // Upper floor window
+      winPaneTs.push(toWorld(wx, 6.25, WING_D * 0.5 + 0.08));
+      winFrameTs.push(toWorld(wx, 6.25, WING_D * 0.5 + 0.04));
+      // Ground floor window
+      winPaneTs.push(toWorld(wx, 2.55, WING_D * 0.5 + 0.08));
+      winFrameTs.push(toWorld(wx, 2.55, WING_D * 0.5 + 0.04));
+    }
+    if (!w.isNorth) {
+      // Center arched/wide sunroom window on South/East/West wings
+      winPaneTs.push(toWorld(0, 6.25, WING_D * 0.5 + 0.08));
+      winFrameTs.push(toWorld(0, 6.25, WING_D * 0.5 + 0.04));
+      winPaneTs.push(toWorld(0, 2.55, WING_D * 0.5 + 0.08));
+      winFrameTs.push(toWorld(0, 2.55, WING_D * 0.5 + 0.04));
+    } else {
+      // Center upper window above red doors on North wing
+      winPaneTs.push(toWorld(0, 6.25, WING_D * 0.5 + 0.08));
+      winFrameTs.push(toWorld(0, 6.25, WING_D * 0.5 + 0.04));
+    }
+
+    // Climbing ivy clusters along the colonnade walls
+    for (const ix of [-15.8, -8.8, 8.8, 15.8]) {
+      for (let k = 0; k < 4; k++) {
+        ivyTs.push({
+          ...toWorld(ix + (k % 2 ? 0.35 : -0.35), 1.4 + k * 1.45, WING_D * 0.5 + 0.25),
+          sx: 1.15, sy: 0.9, sz: 0.6,
+        });
+      }
+    }
+
+    // Narnia-style courtyard lampposts (3 per wing = 12 total)
+    const lampXs = w.isNorth ? [-13.5, -6.8, 6.8, 13.5] : [-12.0, 0, 12.0];
+    for (const lx of lampXs) {
+      const lz = WING_D * 0.5 + 4.4;
+      lampBaseTs.push(toWorld(lx, 0.275, lz));
+      lampPoleTs.push(toWorld(lx, 2.25, lz));
+      lampBarTs.push(toWorld(lx, 3.82, lz));
+      lampGlassTs.push(toWorld(lx, 4.24, lz));
+      lampCapTs.push(toWorld(lx, 4.62, lz));
+    }
+
+    // Manicured perimeter boxwood hedges & topiaries along the promenade
+    for (const hx of [-14.0, -7.8, 7.8, 14.0]) {
+      hedgeTs.push(toWorld(hx, 0.42, WING_D * 0.5 + 3.4));
+    }
+    for (const tx of [-17.2, -4.6, 4.6, 17.2]) {
+      const tz = WING_D * 0.5 + 3.6;
+      topPotTs.push(toWorld(tx, 0.28, tz));
+      topS1Ts.push(toWorld(tx, 0.92, tz));
+      topS2Ts.push(toWorld(tx, 1.52, tz));
+    }
+
+    // Perimeter courtyard flower beds
+    const palette = w.isNorth
+      ? [0x9e1f24, 0xf59e0b, 0x38bdf8]
+      : [0xe11d48, 0xfacc15, 0xa855f7];
+    for (const bx of [-10.8, 10.8]) {
+      const bz = WING_D * 0.5 + 4.8;
+      bedBorderTs.push(toWorld(bx, 0.08, bz));
+      bedSoilTs.push(toWorld(bx, 0.11, bz));
+      for (let bi = 0; bi < 6; bi++) {
+        const off = -1.35 + (bi / 5) * 2.7;
+        bedLeafTs.push({ ...toWorld(bx + off, 0.30, bz), sx: 1, sy: 0.7, sz: 1 });
+        bedBloomTs.push(toWorld(bx + off, 0.46, bz));
+        bedBloomCols.push(palette[bi % palette.length]);
+      }
+    }
+  }
+
+  // 4. Four Corner Pavilions (instanced: 2 draw calls)
+  const cpTs = [], crTs = [];
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      cpTs.push({ x: sx * WALL_C, y: (WING_H + 1.2) * 0.5, z: sz * WALL_C });
+      crTs.push({ x: sx * WALL_C, y: WING_H + 2.9, z: sz * WALL_C, ry: Math.PI / 4 });
+    }
+  }
+  g.add(makeInstanced(new THREE.BoxGeometry(9.2, WING_H + 1.2, 9.2), stuccoMat, cpTs));
+  g.add(makeInstanced(new THREE.ConeGeometry(7.2, 3.6, 4), roofMat, crTs));
+
+  // Bake all instanced courtyard architecture & gardens (only ~18 draw calls total!)
+  g.add(makeInstanced(new THREE.CylinderGeometry(0.32, 0.36, 7.6, 10), stuccoMat, colShaftTs));
+  g.add(makeInstanced(new THREE.BoxGeometry(0.86, 0.36, 0.86), trimMat, colBaseTs));
+  g.add(makeInstanced(new THREE.BoxGeometry(0.92, 0.34, 0.92), trimMat, colCapTs));
+
+  g.add(makeInstanced(new THREE.BoxGeometry(1.75, 2.2, 0.14), windowGlowMat, winPaneTs));
+  g.add(makeInstanced(new THREE.BoxGeometry(2.02, 2.48, 0.10), trimMat, winFrameTs));
+
+  g.add(makeInstanced(new THREE.DodecahedronGeometry(0.56, 0), ivyMat, ivyTs));
+
+  g.add(makeInstanced(new THREE.CylinderGeometry(0.16, 0.24, 0.55, 8), darkIronMat, lampBaseTs));
+  g.add(makeInstanced(new THREE.CylinderGeometry(0.06, 0.10, 3.6, 8), darkIronMat, lampPoleTs));
+  g.add(makeInstanced(new THREE.BoxGeometry(0.65, 0.06, 0.06), darkIronMat, lampBarTs));
+  g.add(makeInstanced(new THREE.CylinderGeometry(0.22, 0.14, 0.48, 6), lampGlowMat, lampGlassTs));
+  g.add(makeInstanced(new THREE.ConeGeometry(0.28, 0.28, 6), darkIronMat, lampCapTs));
+
+  g.add(makeInstanced(new THREE.BoxGeometry(4.4, 0.84, 0.92), hedgeMat, hedgeTs));
+  g.add(makeInstanced(_potGeo, _stoneMatShared, topPotTs));
+  g.add(makeInstanced(_topSphere1Geo, hedgeMat, topS1Ts));
+  g.add(makeInstanced(_topSphere2Geo, hedgeMat, topS2Ts));
+
+  g.add(makeInstanced(new THREE.BoxGeometry(3.4, 0.22, 1.15), _stoneMatShared, bedBorderTs));
+  g.add(makeInstanced(new THREE.BoxGeometry(3.15, 0.24, 0.92), _soilMatShared, bedSoilTs));
+  g.add(makeInstanced(_leafGeo, _leafMatShared, bedLeafTs));
+  g.add(makeInstanced(_bloomGeo, _whiteMatForInst, bedBloomTs, bedBloomCols));
+
+  // 5. Outer estate pine trees rising behind the 4 wings (2 InstancedMeshes!)
+  const treeTrunkTs = [];
+  const treeConeTs = [];
+  for (let i = 0; i < 28; i++) {
+    const a = (i / 28) * Math.PI * 2;
+    const dist = 36 + (i % 3) * 6;
+    const tx = Math.cos(a) * dist;
+    const tz = Math.sin(a) * dist;
+    const sc = 1.45 + (i % 4) * 0.32;
+    treeTrunkTs.push({ x: tx, y: 1.8 * sc, z: tz, sx: sc, sy: sc, sz: sc });
+    treeConeTs.push({ x: tx, y: 5.4 * sc, z: tz, sx: sc * 1.1, sy: sc * 1.35, sz: sc * 1.1 });
+  }
+  g.add(makeInstanced(new THREE.CylinderGeometry(0.28, 0.42, 3.6, 6), trunkMat, treeTrunkTs));
+  g.add(makeInstanced(new THREE.ConeGeometry(2.6, 7.2, 7), pineMat, treeConeTs));
+
+  // 6. Warm golden-twilight moon + soft stars
   const moon = new THREE.Mesh(
-    new THREE.SphereGeometry(4.4, 20, 16),
+    new THREE.SphereGeometry(4.6, 18, 14),
     new THREE.MeshBasicMaterial({ color: 0xfff1c9 })
   );
-  moon.position.set(-40, 44, -68);
+  moon.position.set(-42, 46, -70);
   g.add(moon);
 
   const starGeo = new THREE.BufferGeometry();
   const starPos = [];
-  for (let i = 0; i < 140; i++) {
-    const theta = Math.random() * Math.PI * 2;
-    const phi = Math.random() * Math.PI * 0.36;
-    const r = 95;
-    starPos.push(
-      Math.sin(phi) * Math.cos(theta) * r,
-      Math.cos(phi) * r * 0.65 + 16,
-      Math.sin(phi) * Math.sin(theta) * r
-    );
+  for (let i = 0; i < 120; i++) {
+    const theta = (i * 2.39996) % (Math.PI * 2);
+    const phi = 0.22 + ((i * 0.618) % 1) * 0.95;
+    const r = 98;
+    starPos.push(r * Math.sin(phi) * Math.cos(theta), r * Math.cos(phi) + 14, r * Math.sin(phi) * Math.sin(theta));
   }
   starGeo.setAttribute("position", new THREE.Float32BufferAttribute(starPos, 3));
-  const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xfef3c7, size: 0.5, transparent: true, opacity: 0.68 }));
-  g.add(stars);
-
-  // Perimeter estate trees & distant flower clusters (open grounds, NO fences)
-  const treeCoords = [
-    [-28, -26, 1.3], [28, -26, 1.25], [-34, -8, 1.15], [34, -6, 1.2],
-    [-30, 18, 1.1], [30, 20, 1.3], [-18, -34, 1.4], [18, -34, 1.35],
-    [-24, 30, 1.1], [24, 30, 1.2], [0, 36, 1.15]
-  ];
-  for (const [tx, tz, sc] of treeCoords) {
-    const tr = buildEstateTree(sc);
-    tr.position.set(tx, -0.18, tz);
-    g.add(tr);
-  }
+  g.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xfff5d6, size: 0.55 })));
 
   scene.add(g);
+  return g;
+}
+
+
+// Batched per-hole garden props: merges all flower beds, topiaries & hedges into <= 8 InstancedMeshes!
+export function buildHoleGardenBatch(th) {
+  const g = new THREE.Group();
+  if (!th) return g;
+  const unitBox = new THREE.BoxGeometry(1, 1, 1);
+  const borderTs = [], soilTs = [], leafTs = [], bloomTs = [], bloomCols = [];
+  const potTs = [], s1Ts = [], s2Ts = [], hedgeBodyTs = [], hedgeTopTs = [];
+  const fColors = th.flowerColors || [0xe11d48, 0xf59e0b, 0xa855f7];
+  let idx = 0;
+
+  for (const fb of th.flowerBeds || []) {
+    const [bx, bz, w, d, ry = 0] = fb;
+    borderTs.push({ x: bx, y: -0.04, z: bz, ry, sx: w + 0.28, sy: 0.24, sz: d + 0.28 });
+    soilTs.push({ x: bx, y: -0.02, z: bz, ry, sx: w, sy: 0.26, sz: d });
+    const cols = Math.max(3, Math.round(w * 2.0));
+    const rows = Math.max(2, Math.round(d * 1.8));
+    const cy = Math.cos(ry), sy = Math.sin(ry);
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const lx = -w * 0.42 + (cols > 1 ? (c / (cols - 1)) * w * 0.84 : 0);
+        const lz = -d * 0.34 + (rows > 1 ? (r / (rows - 1)) * d * 0.68 : 0);
+        const wx = bx + lx * cy + lz * sy;
+        const wz = bz - lx * sy + lz * cy;
+        leafTs.push({ x: wx, y: 0.18, z: wz, sx: 1, sy: 0.68, sz: 1 });
+        bloomTs.push({ x: wx, y: 0.34 + (idx % 2) * 0.05, z: wz });
+        bloomCols.push(fColors[idx % fColors.length]);
+        idx++;
+      }
+    }
+  }
+
+  for (const tp of th.topiaries || []) {
+    const [tx, tz] = tp;
+    potTs.push({ x: tx, y: 0.14, z: tz });
+    s1Ts.push({ x: tx, y: 0.80, z: tz });
+    s2Ts.push({ x: tx, y: 1.42, z: tz });
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + 0.4;
+      bloomTs.push({ x: tx + Math.cos(a) * 0.45, y: 0.81 + (i % 2) * 0.12, z: tz + Math.sin(a) * 0.45, sx: 0.7, sy: 0.7, sz: 0.7 });
+      bloomCols.push(fColors[0]);
+    }
+  }
+
+  for (const hg of th.hedges || []) {
+    const [hx, hz, len, ry = 0] = hg;
+    hedgeBodyTs.push({ x: hx, y: 0.27, z: hz, ry, sx: len, sy: 0.82, sz: 0.72 });
+    const n = Math.max(3, Math.round(len * 1.4));
+    const cy = Math.cos(ry), sy = Math.sin(ry);
+    for (let i = 0; i < n; i++) {
+      const lx = -len * 0.44 + (i / (n - 1)) * len * 0.88;
+      hedgeTopTs.push({ x: hx + lx * cy, y: 0.68, z: hz - lx * sy, ry, sx: 1, sy: 0.58, sz: 0.88 });
+    }
+  }
+
+  const hedgeMat = stdMat(th.hedgeColor || 0x1e5c35, 0.85, 0.02);
+  if (borderTs.length) g.add(makeInstanced(unitBox, _stoneMatShared, borderTs));
+  if (soilTs.length) g.add(makeInstanced(unitBox, _soilMatShared, soilTs));
+  if (leafTs.length) g.add(makeInstanced(_leafGeo, _leafMatShared, leafTs));
+  if (bloomTs.length) g.add(makeInstanced(_bloomGeo, _whiteMatForInst, bloomTs, bloomCols));
+  if (potTs.length) g.add(makeInstanced(_potGeo, _stoneMatShared, potTs));
+  if (s1Ts.length) g.add(makeInstanced(_topSphere1Geo, hedgeMat, s1Ts));
+  if (s2Ts.length) g.add(makeInstanced(_topSphere2Geo, hedgeMat, s2Ts));
+  if (hedgeBodyTs.length) g.add(makeInstanced(unitBox, hedgeMat, hedgeBodyTs));
+  if (hedgeTopTs.length) g.add(makeInstanced(_hedgeBallGeo, hedgeMat, hedgeTopTs));
   return g;
 }

@@ -1,48 +1,52 @@
-const CACHE_NAME = "mmp3d-v1.2.0";
+const CACHE_NAME = "mmp3d-v1.3.0";
 const ASSETS = [
   "./",
   "./index.html",
   "./styles.css",
   "./manifest.webmanifest",
+  "./fonts/fraunces.woff2",
+  "./fonts/barlow-condensed-600.woff2",
+  "./fonts/barlow-condensed-700.woff2",
+  "./fonts/dm-sans.woff2",
   "./vendor/three.module.min.js",
   "./assets/blackcard-crest.png",
-  "./fonts/fraunces.woff2",
-  "./fonts/fredoka.woff2",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
   "./js/main.js",
-  "./js/holes.js",
-  "./js/physics.js",
   "./js/environment.js",
   "./js/characters.js",
+  "./js/holes.js",
+  "./js/physics.js",
   "./js/audio.js",
   "./js/storage.js"
 ];
 
-self.addEventListener("install", (e) => {
-  e.waitUntil(
-    caches.open(CACHE_NAME).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting())
+self.addEventListener("install", (event) => {
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS)).then(() => self.skipWaiting())
   );
 });
 
-self.addEventListener("activate", (e) => {
-  e.waitUntil(
+self.addEventListener("activate", (event) => {
+  event.waitUntil(
     caches.keys().then((keys) =>
       Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
     ).then(() => self.clients.claim())
   );
 });
 
-self.addEventListener("fetch", (e) => {
-  if (e.request.method !== "GET") return;
-  // Network-first so a new build shows on the first open; fall back to cache offline.
-  e.respondWith(
-    fetch(e.request).then((res) => {
-      if (res && res.ok) {
-        const copy = res.clone();
-        caches.open(CACHE_NAME).then((c) => c.put(e.request, copy));
-      }
-      return res;
-    }).catch(() => caches.match(e.request).then((cached) => cached || caches.match("./index.html")))
+// Network-first so published updates appear immediately; falls back to cache offline
+self.addEventListener("fetch", (event) => {
+  if (event.request.method !== "GET") return;
+  event.respondWith(
+    fetch(event.request)
+      .then((res) => {
+        if (res && res.status === 200) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((c) => c.put(event.request, copy));
+        }
+        return res;
+      })
+      .catch(() => caches.match(event.request))
   );
 });

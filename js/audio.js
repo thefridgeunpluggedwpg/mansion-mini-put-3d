@@ -24,8 +24,8 @@ class SoundEngine {
 
   vibrate(pattern) {
     try {
-      if (!this.muted && navigator.vibrate) {
-        navigator.vibrate(pattern);
+      if (!this.muted) {
+        navigator.vibrate?.(pattern);
       }
     } catch {}
   }
@@ -74,13 +74,13 @@ class SoundEngine {
     const p = Math.max(0.15, Math.min(1, power));
     this.playTone(210 + p * 140, 0.075, "triangle", 0.14 + p * 0.12, 95);
     this.playNoise(0.04, 0.07 + p * 0.05, 1900);
-    this.vibrate(12 + Math.round(p * 18));
+    this.vibrate(Math.round(25 + p * 40));
   }
 
   wallBonk(speed = 4) {
     const s = Math.max(0.15, Math.min(1, speed / 12));
     this.playTone(170 + s * 90, 0.07, "square", 0.06 + s * 0.08, 85);
-    this.vibrate(10);
+    this.vibrate(14);
   }
 
   bumperBoing() {
@@ -166,6 +166,8 @@ class SoundEngine {
   }
 
   cupSink(strokes, par) {
+    // Unmistakable cup-drop vibration matching rim clack + hollow rattle + settle
+    this.vibrate([35, 40, 30, 45, 80]);
     // 1) Crisp rim clack as the ball drops in
     this.knock(0.0, 2600, 0.035, 0.55, 1.6);
     this.cupThunk(0.0, 210, 0.12, 0.22);
@@ -188,7 +190,6 @@ class SoundEngine {
     if (strokes === 1 || strokes <= par - 2) {
       [783.99, 987.77, 1318.51, 1567.98].forEach((f, i) => this.chime(f, t0 + i * 0.085, 0.55, 0.17));
       this.chime(2093, t0 + 0.36, 0.7, 0.08);
-      this.vibrate([25, 40, 25, 40, 60]);
     } else if (strokes === par - 1) {
       [783.99, 987.77, 1318.51].forEach((f, i) => this.chime(f, t0 + i * 0.09, 0.5, 0.16));
       this.vibrate([20, 35, 45]);
@@ -203,7 +204,10 @@ class SoundEngine {
   }
 
   uiClick() {
-    this.playTone(620, 0.04, "sine", 0.08, 760);
+    // Crisp wooden signboard "tock" + light haptic
+    this.knock(0, 1150, 0.022, 0.28, 3.2);
+    this.playTone(320, 0.032, "triangle", 0.08, 180);
+    this.vibrate(8);
   }
 }
 
