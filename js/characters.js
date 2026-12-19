@@ -205,6 +205,29 @@ function addPutter(parent, charId, putterId = "standard") {
     g.add(stripe);
   }
 
+  // v1.4.1: Johnny's hammer head lives in its own group so it can be turned 180 deg
+  // around the shaft when the golfer stands on the other side of the ball, keeping
+  // the flat striking face (+X end of the head) pointed toward the hole.
+  if (charId === "johnny" && putterId === "standard") {
+    const hg = new THREE.Group();
+    hg.name = "hammerHead";
+    for (const c of [...g.children]) {
+      if (c.geometry && c.geometry.type === "BoxGeometry") hg.add(c);
+    }
+    g.add(hg);
+    g.userData.hammerHead = hg;
+  }
+
+  // v1.4.1: rotate the head 90 deg around the shaft so the blade runs heel-to-toe
+  // across the stance (local Z, toward/away from the golfer) and its flat striking
+  // face points along local X, i.e. square to the ball along the putt line.
+  // Johnny's hammer strikes with the flat end of its head, which already lies on X.
+  if (!(charId === "johnny" && putterId === "standard")) {
+    for (const c of g.children) {
+      if (c.geometry && c.geometry.type === "BoxGeometry") c.rotation.y += Math.PI / 2;
+    }
+  }
+
   g.position.set(0.36, 0, 0.14);
   g.rotation.z = -0.18;
   parent.add(g);
@@ -895,20 +918,32 @@ export function animateGolferRig(g, dt, input) {
   rig.head.rotation.y = R.head.r.y + headYaw * (input.sunk ? 0 : 1);
 
   // Arms: shoulders swing the putter; elbows bend slightly on the backswing; celebration raises both arms.
-  const armSwing = sw * 0.85;
-  rig.rightShoulder.rotation.x = R.rightShoulder.r.x + armSwing;
-  rig.leftShoulder.rotation.x = R.leftShoulder.r.x + armSwing;
-  rig.rightShoulder.rotation.z = R.rightShoulder.r.z - cel * 2.35;
-  rig.leftShoulder.rotation.z = R.leftShoulder.r.z + cel * 2.35;
+  // v1.4.1: the putting swing travels along the putt line (golfer's local X),
+  // not toward/away from the ball. dir = +1 when local +X points back down the line.
+  const dir = input.swingDir || 1;
+  const armSwing = sw * 0.85 * dir;
+  rig.rightShoulder.rotation.x = R.rightShoulder.r.x;
+  rig.leftShoulder.rotation.x = R.leftShoulder.r.x;
+  rig.rightShoulder.rotation.z = R.rightShoulder.r.z + armSwing - cel * 2.35;
+  rig.leftShoulder.rotation.z = R.leftShoulder.r.z + armSwing + cel * 2.35;
   rig.rightShoulder.rotation.y = R.rightShoulder.r.y;
   rig.leftShoulder.rotation.y = R.leftShoulder.r.y;
 
-  rig.rightElbow.rotation.x = R.rightElbow.r.x - back * 0.35 - cel * 0.3;
-  rig.leftElbow.rotation.x = R.leftElbow.r.x - back * 0.35 - cel * 0.3;
-  rig.rightHand.rotation.x = R.rightHand.r.x + thru * 0.25;
-  rig.leftHand.rotation.x = R.leftHand.r.x + thru * 0.25;
+  rig.rightElbow.rotation.x = R.rightElbow.r.x - cel * 0.3;
+  rig.leftElbow.rotation.x = R.leftElbow.r.x - cel * 0.3;
+  rig.rightElbow.rotation.z = R.rightElbow.r.z - back * 0.35 * dir;
+  rig.leftElbow.rotation.z = R.leftElbow.r.z - back * 0.35 * dir;
+  rig.rightHand.rotation.x = R.rightHand.r.x;
+  rig.leftHand.rotation.x = R.leftHand.r.x;
+  rig.rightHand.rotation.z = R.rightHand.r.z + thru * 0.25 * dir;
+  rig.leftHand.rotation.z = R.leftHand.r.z + thru * 0.25 * dir;
 
-  // Putter: swings about the grip; on celebration it is raised overhead with the arms
-  rig.putterPivot.rotation.x = R.putterPivot.r.x + sw - cel * 2.4;
-  rig.putterPivot.rotation.z = R.putterPivot.r.z + cel * 0.5;
+  // Putter: swings about the grip along the putt line (rotation about local Z);
+  // backswing (sw > 0) carries the head back down the line, follow-through (sw < 0)
+  // sends it toward the hole. On celebration it is raised overhead with the arms.
+  rig.putterPivot.rotation.x = R.putterPivot.r.x - cel * 2.4;
+  rig.putterPivot.rotation.z = R.putterPivot.r.z + sw * dir + cel * 0.5;
+  // Hammer: flat striking face must lead toward the hole (opposite the backswing)
+  const hh = g.userData.putter && g.userData.putter.userData.hammerHead;
+  if (hh) hh.rotation.y = dir > 0 ? Math.PI : 0;
 }

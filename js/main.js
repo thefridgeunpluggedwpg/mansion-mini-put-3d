@@ -888,7 +888,17 @@ function updateGolfer(dt, hole) {
   while (rel > Math.PI) rel -= Math.PI * 2;
   while (rel < -Math.PI) rel += Math.PI * 2;
   _rigInput.ballLocalAngle = rel;
+  _rigInput.swingDir = swingDirForSide();
   animateGolferRig(m, dt, _rigInput);
+}
+
+// v1.4.1: which way along the golfer's local X is "back down the putt line".
+// Local +X in world is (cos yaw, -sin yaw); compare with the shot direction.
+function swingDirForSide() {
+  const m = activePlayerMesh;
+  const fx = golfer.faceX || 0, fz = golfer.faceZ === undefined ? -1 : golfer.faceZ;
+  const lx = Math.cos(m.rotation.y), lz = -Math.sin(m.rotation.y);
+  return (lx * fx + lz * fz) < 0 ? 1 : -1;
 }
 
 function executeShot(dirX, dirZ, power) {
@@ -1188,6 +1198,7 @@ function updateCamera(dt) {
   if (cameraSnapFrames > 0) { lerpK = 1; cameraSnapFrames--; }
   camera.position.lerp(camTargetPos, lerpK);
   camera.lookAt(camTargetLook);
+  if (window.__CAM_OVR__) { const o = window.__CAM_OVR__; camera.position.set(...o.pos); camera.lookAt(...o.look); } // debug-only close-up camera
 }
 
 // --- HOLE SINK & PROGRESSION ---

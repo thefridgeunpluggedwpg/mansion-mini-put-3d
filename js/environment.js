@@ -350,21 +350,60 @@ let _statueLoading = null;
 const _statueSlots = [];
 
 function prepareStatue(root) {
+  // v1.4.1: the GLB carries its own baked antique-gold AO albedo + roughness maps,
+  // buzz-cut hair, separate leather book with gilded pages and its own crest mesh.
   const env = goldEnvironmentTexture();
+  let hasCrest = false;
   root.traverse((obj) => {
+    if (obj.name === "bookCrest") hasCrest = true;
     if (!obj.isMesh) return;
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-    const out = mats.map((m) => {
-      if (m && m.name === "bookLeather") {
-        return new THREE.MeshStandardMaterial({ name: "bookLeather", color: 0x0b0b0d, roughness: 0.55, metalness: 0.04, envMap: env, envMapIntensity: 0.35 });
+    for (const m of mats) {
+      if (!m) continue;
+      m.envMap = env;
+      if (m.name === "bookLeather") {
+        m.color.set(0x0c0c0e);
+        m.roughness = 0.55;
+        m.metalness = 0.05;
+        m.envMapIntensity = 0.35;
+      } else if (m.name === "bookCrest") {
+        m.color.set(0xffd774);
+        m.metalness = 0.9;
+        m.roughness = 0.3;
+        m.envMapIntensity = 1.4;
+        m.alphaTest = 0.35;
+        m.transparent = false;
+        m.polygonOffset = true;
+        m.polygonOffsetFactor = -2;
+        m.side = THREE.DoubleSide;
+      } else if (m.name === "bookPagesGold") {
+        m.color.set(0xf0c24a);
+        m.metalness = 0.95;
+        m.roughness = 0.34;
+        m.envMapIntensity = 1.0;
+      } else if (m.name === "hairBronze") {
+        m.metalness = 0.85;
+        m.roughness = 1.0;
+        m.envMapIntensity = 0.75;
+      } else if (m.map) {
+        // gold24k body: texture holds the bronze-shadow / 24k-highlight range
+        m.color.set(0xffffff);
+        m.metalness = 0.82;
+        m.roughness = 1.0; // multiplied by the baked roughness map
+        m.envMapIntensity = 0.95;
+      } else {
+        m.color.set(0xffc247);
+        m.metalness = 0.9;
+        m.roughness = 0.3;
+        m.envMapIntensity = 1.1;
       }
-      return new THREE.MeshStandardMaterial({ name: "gold24k", color: 0xffc247, roughness: 0.24, metalness: 1.0, envMap: env, envMapIntensity: 1.25, emissive: 0x6b4708, emissiveIntensity: 0.3 });
-    });
-    obj.material = Array.isArray(obj.material) ? out : out[0];
+      m.needsUpdate = true;
+    }
     obj.castShadow = true;
     obj.receiveShadow = true;
   });
-  // Gold Blackcard University crest on the matte black leather book cover
+  if (hasCrest) return root;
+  // Fallback (v1.4.0 GLB without a crest mesh): Gold Blackcard University crest plane
   const B = BOOK_COVER;
   const crest = new THREE.Mesh(
     new THREE.PlaneGeometry(0.25, 0.25),
@@ -372,7 +411,6 @@ function prepareStatue(root) {
   );
   crest.position.set(B.cx, B.cy - 0.005, B.cz);
   crest.lookAt(B.cx - B.tiltY, B.cy - 0.005 - B.tiltX, B.cz + 1);
-  // push slightly off the cover along its normal
   const n = new THREE.Vector3(-B.tiltY, -B.tiltX, 1).normalize();
   crest.position.addScaledVector(n, 0.006);
   crest.name = "bookCrest";
