@@ -709,6 +709,7 @@ export function buildCharacterMesh(charId, putterId = "standard") {
   }
   const putter = addPutter(g, charId, putterId);
   g.userData.putter = putter;
+  installJointRig(g, charId);
   g.traverse((obj) => {
     if (obj.isMesh) {
       obj.castShadow = true;
@@ -720,4 +721,194 @@ export function buildCharacterMesh(charId, putterId = "standard") {
 
 export function getCharacterMeta(charId) {
   return CHARACTERS.find((c) => c.id === charId) || CHARACTERS[0];
+}
+
+// ---------------------------------------------------------------------------
+// v1.4.0: connected hierarchical joint rig for every playable character.
+// root -> hips -> torso -> head
+// torso -> leftShoulder -> leftElbow -> leftHand
+// torso -> rightShoulder -> rightElbow -> rightHand
+// putterPivot (child of root, driven by the hands)
+// Existing sculpted parts are re-parented into the joints with attach(), so the
+// rest pose is pixel-identical to v1.3.1 and the joints rotate the real limbs.
+// ---------------------------------------------------------------------------
+const RIG_DIMS = {
+  "penguin":      { hips: 0.34, chest: 0.80, neck: 1.00, shX: 0.30, shY: 0.80 },
+  "cool-penguin": { hips: 0.34, chest: 0.80, neck: 1.00, shX: 0.30, shY: 0.80 },
+  "vampire":      { hips: 0.55, chest: 1.00, neck: 1.22, shX: 0.24, shY: 1.02 },
+  "johnny":       { hips: 0.58, chest: 1.02, neck: 1.24, shX: 0.25, shY: 1.05 },
+  "piledriver":   { hips: 0.57, chest: 1.02, neck: 1.25, shX: 0.30, shY: 1.06 },
+  "turtle":       { hips: 0.55, chest: 1.00, neck: 1.20, shX: 0.24, shY: 1.00 },
+  "twin-turtle":  { hips: 0.55, chest: 1.00, neck: 1.20, shX: 0.24, shY: 1.00 },
+  "lyin-ryan":    { hips: 0.52, chest: 1.00, neck: 1.22, shX: 0.25, shY: 1.02 },
+};
+
+const _rigBox = new THREE.Box3();
+const _rigC = new THREE.Vector3();
+const _rigV = new THREE.Vector3();
+
+export function installJointRig(g, charId) {
+  const d = RIG_DIMS[charId] || RIG_DIMS.penguin;
+  const putter = g.userData.putter;
+
+  // Joints are positioned in root space; nested joints store local offsets.
+  const hips = new THREE.Group(); hips.name = "hips"; hips.position.set(0, d.hips, 0);
+  const torso = new THREE.Group(); torso.name = "torso"; torso.position.set(0, d.chest - d.hips, 0);
+  const head = new THREE.Group(); head.name = "head"; head.position.set(0, d.neck - d.chest, 0);
+  const mk = (n, px, py, pz) => { const j = new THREE.Group(); j.name = n; j.position.set(px, py, pz); return j; };
+  const leftShoulder = mk("leftShoulder", 0, 0, 0);
+  const rightShoulder = mk("rightShoulder", 0, 0, 0);
+  leftShoulder.position.set(-d.shX, d.shY - d.chest, 0.02);
+  rightShoulder.position.set(d.shX, d.shY - d.chest, 0.02);
+  const armLen = 0.24;
+  const leftElbow = mk("leftElbow", 0, 0, 0); leftElbow.position.set(-0.035, -armLen, 0.01);
+  const rightElbow = mk("rightElbow", 0, 0, 0); rightElbow.position.set(0.035, -armLen, 0.01);
+  const leftHand = mk("leftHand", 0, 0, 0); leftHand.position.set(-0.02, -armLen * 0.85, 0.02);
+  const rightHand = mk("rightHand", 0, 0, 0); rightHand.position.set(0.02, -armLen * 0.85, 0.02);
+
+  g.add(hips);
+  hips.add(torso);
+  torso.add(head, leftShoulder, rightShoulder);
+  leftShoulder.add(leftElbow); leftElbow.add(leftHand);
+  rightShoulder.add(rightElbow); rightElbow.add(rightHand);
+  g.updateMatrixWorld(true);
+
+  const parts = g.children.filter((c) => c !== hips && c !== putter);
+  for (const part of parts) {
+    _rigBox.setFromObject(part);
+    _rigBox.getCenter(_rigC);
+    const cy = _rigC.y, cx = _rigC.x;
+    const ax = Math.abs(cx);
+    let target;
+    if (part.type === "Group" && part.position.y > 0.95) {
+      target = head; // head group (skull, hair, shades, mane...)
+    } else if (cy < d.hips + 0.02 && _rigBox.max.y < d.hips + 0.12) {
+      target = hips; // legs, feet, boots
+    } else if (ax > 0.2 && cy > d.hips + 0.02 && _rigBox.max.y < d.shY + 0.2 && part.type === "Mesh") {
+      // arm segment: upper arm -> shoulder, forearm/hand -> elbow
+      const side = cx < 0 ? "L" : "R";
+      const isUpper = cy > d.shY - 0.27;
+      if (side === "L") target = isUpper ? leftShoulder : leftElbow;
+      else target = isUpper ? rightShoulder : rightElbow;
+      // a single-piece limb (penguin flipper, vampire arm) hangs from the shoulder
+      if (!isUpper && (_rigBox.max.y - _rigBox.min.y) > 0.42) target = side === "L" ? leftShoulder : rightShoulder;
+    } else {
+      target = torso;
+    }
+    target.attach(part);
+  }
+
+  // Putter pivot at the grip, so the club swings about the hands.
+  const putterPivot = new THREE.Group();
+  putterPivot.name = "putterPivot";
+  g.add(putterPivot);
+  if (putter) {
+    putterPivot.position.copy(putter.position);
+    // grip top is ~0.86 up the shaft, tilted by putter.rotation.z
+    const gripLocal = new THREE.Vector3(0, 0.86, 0).applyEuler(putter.rotation);
+    putterPivot.position.add(gripLocal);
+    putterPivot.rotation.y = 0;
+    g.updateMatrixWorld(true);
+    putterPivot.attach(putter);
+  }
+
+  const rig = {
+    root: g, hips, torso, head,
+    leftShoulder, leftElbow, leftHand,
+    rightShoulder, rightElbow, rightHand,
+    putterPivot,
+    rest: {},
+  };
+  for (const k of ["hips", "torso", "head", "leftShoulder", "leftElbow", "leftHand", "rightShoulder", "rightElbow", "rightHand", "putterPivot"]) {
+    rig.rest[k] = { p: rig[k].position.clone(), r: rig[k].rotation.clone() };
+  }
+  rig.state = { swing: 0, cel: 0, strokeT: -1, power: 0, followSide: 1 };
+  g.userData.rig = rig;
+  g.userData.putterPivot = putterPivot;
+  return rig;
+}
+
+// v1.4.0 putting animation. Writes joint rotations directly (no allocations).
+// input: { t, power (0..1 drag-back), aiming, strokeT (s since release, <0 none), sunk, sunkT, walking, ballLocalAngle }
+export function animateGolferRig(g, dt, input) {
+  const rig = g && g.userData.rig;
+  if (!rig) return;
+  const st = rig.state;
+  const R = rig.rest;
+  const t = input.t;
+
+  // Stroke timeline: 0-0.16s downswing from backswing through impact, 0.16-0.42s follow-through hold/extend,
+  // 0.42-1.0s ease back to address.
+  let swingTarget;
+  let follow = 0;
+  if (input.strokeT >= 0 && input.strokeT < 1.0) {
+    const s = input.strokeT;
+    const back = Math.max(0.18, st.power) * 0.95;
+    if (s < 0.16) {
+      const k = s / 0.16;
+      swingTarget = back * (1 - k) - 0.85 * k * k;
+    } else if (s < 0.42) {
+      const k = (s - 0.16) / 0.26;
+      swingTarget = -0.85 - 0.25 * Math.sin(k * Math.PI * 0.5);
+      follow = 1;
+    } else {
+      const k = (s - 0.42) / 0.58;
+      const e = k * k * (3 - 2 * k);
+      swingTarget = -1.10 * (1 - e);
+      follow = 1 - e;
+    }
+    st.swing = swingTarget; // crisp: no lag during the strike
+  } else {
+    swingTarget = input.aiming ? Math.min(1, input.power) * 0.95 : 0;
+    // smooth ease (also used when a drag is cancelled)
+    st.swing += (swingTarget - st.swing) * (1 - Math.exp(-(input.aiming ? 18 : 9) * dt));
+  }
+  if (input.aiming) st.power = input.power;
+
+  const celTarget = input.sunk ? 1 : 0;
+  st.cel += (celTarget - st.cel) * (1 - Math.exp(-7 * dt));
+  const cel = st.cel;
+  const sw = st.swing;
+  const back = Math.max(0, sw);
+  const thru = Math.max(0, -sw);
+
+  // Idle breathing
+  const breath = Math.sin(t * 2.2);
+
+  // Hips: slight crouch bob + twist with the swing
+  rig.hips.position.y = R.hips.p.y + breath * 0.006;
+  rig.hips.rotation.y = R.hips.r.y + sw * 0.16;
+  rig.hips.rotation.z = R.hips.r.z;
+
+  // Torso: leans over the ball a touch, twists with backswing / follow-through, breathes
+  rig.torso.rotation.x = R.torso.r.x + 0.06 + breath * 0.012 - cel * 0.12;
+  rig.torso.rotation.y = R.torso.r.y + sw * 0.30;
+  rig.torso.rotation.z = R.torso.r.z + thru * 0.06;
+  rig.torso.scale.y = 1 + breath * 0.008;
+
+  // Head: looks down at the ball at address; tracks the rolling ball after the strike; lifts on celebration
+  let headYaw = 0;
+  if (input.strokeT >= 0.16 || (input.watching && !input.sunk)) {
+    headYaw = Math.max(-0.9, Math.min(0.9, input.ballLocalAngle || 0));
+  }
+  rig.head.rotation.x = R.head.r.x + 0.22 * (1 - follow) - cel * 0.35;
+  rig.head.rotation.y = R.head.r.y + headYaw * (input.sunk ? 0 : 1);
+
+  // Arms: shoulders swing the putter; elbows bend slightly on the backswing; celebration raises both arms.
+  const armSwing = sw * 0.85;
+  rig.rightShoulder.rotation.x = R.rightShoulder.r.x + armSwing;
+  rig.leftShoulder.rotation.x = R.leftShoulder.r.x + armSwing;
+  rig.rightShoulder.rotation.z = R.rightShoulder.r.z - cel * 2.35;
+  rig.leftShoulder.rotation.z = R.leftShoulder.r.z + cel * 2.35;
+  rig.rightShoulder.rotation.y = R.rightShoulder.r.y;
+  rig.leftShoulder.rotation.y = R.leftShoulder.r.y;
+
+  rig.rightElbow.rotation.x = R.rightElbow.r.x - back * 0.35 - cel * 0.3;
+  rig.leftElbow.rotation.x = R.leftElbow.r.x - back * 0.35 - cel * 0.3;
+  rig.rightHand.rotation.x = R.rightHand.r.x + thru * 0.25;
+  rig.leftHand.rotation.x = R.leftHand.r.x + thru * 0.25;
+
+  // Putter: swings about the grip; on celebration it is raised overhead with the arms
+  rig.putterPivot.rotation.x = R.putterPivot.r.x + sw - cel * 2.4;
+  rig.putterPivot.rotation.z = R.putterPivot.r.z + cel * 0.5;
 }

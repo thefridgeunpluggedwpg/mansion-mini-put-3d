@@ -1,5 +1,5 @@
 import * as THREE from "../vendor/three.module.min.js";
-import { CHARACTERS, buildCharacterMesh, getCharacterMeta } from "./characters.js";
+import { CHARACTERS, buildCharacterMesh, getCharacterMeta, animateGolferRig } from "./characters.js";
 import {
   buildKingswayMansion,
   buildTumnusFountain,
@@ -827,6 +827,8 @@ function facingForSide(spot, fx, fz) {
   return Math.atan2(ball.x - spot.x, ball.z - spot.z);
 }
 
+const _rigInput = { t: 0, power: 0, aiming: false, strokeT: -1, sunk: false, watching: false, ballLocalAngle: 0 };
+
 function updateGolfer(dt, hole) {
   if (!activePlayerMesh) return;
   const m = activePlayerMesh;
@@ -835,6 +837,14 @@ function updateGolfer(dt, hole) {
     const gy = sampleSurface(hole, m.position.x, m.position.z).y;
     m.position.y = gy + Math.abs(Math.sin(ball.sunkTimer * 7.5)) * 0.65;
     m.rotation.y += dt * 6.5;
+    _rigInput.t = elapsed;
+    _rigInput.power = 0;
+    _rigInput.aiming = false;
+    _rigInput.strokeT = -1;
+    _rigInput.sunk = true;
+    _rigInput.watching = false;
+    _rigInput.ballLocalAngle = 0;
+    animateGolferRig(m, dt, _rigInput);
     return;
   }
   const dx = golfer.tx - m.position.x;
@@ -861,13 +871,24 @@ function updateGolfer(dt, hole) {
   while (diff < -Math.PI) diff += Math.PI * 2;
   m.rotation.y += diff * (1 - Math.exp(-12 * dt));
 
-  if (m.userData.swingTimer > 0) {
-    m.userData.swingTimer = Math.max(0, m.userData.swingTimer - dt);
-    const sw = Math.sin((m.userData.swingTimer / 0.28) * Math.PI);
-    if (m.userData.putter) m.userData.putter.rotation.x = -sw * 0.85;
-  } else if (m.userData.putter) {
-    m.userData.putter.rotation.x = 0;
+  // v1.4.0 jointed putting animation (idle breathing, drag-back backswing, stroke + follow-through, celebration)
+  if (m.userData.strokeT !== undefined && m.userData.strokeT >= 0) {
+    m.userData.strokeT += dt;
+    if (m.userData.strokeT > 1.0) m.userData.strokeT = -1;
   }
+  _rigInput.t = elapsed;
+  _rigInput.power = aim.active ? aim.power : 0;
+  _rigInput.aiming = !!(aim.active && !aim.cancelling && !ball.moving && !ball.sunk);
+  _rigInput.strokeT = ball.sunk ? -1 : (m.userData.strokeT === undefined ? -1 : m.userData.strokeT);
+  _rigInput.sunk = !!ball.sunk;
+  _rigInput.watching = !!ball.moving;
+  // ball direction relative to the golfer's facing, for head tracking
+  const bdx = ball.x - m.position.x, bdz = ball.z - m.position.z;
+  let rel = Math.atan2(bdx, bdz) - m.rotation.y;
+  while (rel > Math.PI) rel -= Math.PI * 2;
+  while (rel < -Math.PI) rel += Math.PI * 2;
+  _rigInput.ballLocalAngle = rel;
+  animateGolferRig(m, dt, _rigInput);
 }
 
 function executeShot(dirX, dirZ, power) {
@@ -888,7 +909,8 @@ function executeShot(dirX, dirZ, power) {
 
   // Position character subtly swinging putter
   if (activePlayerMesh && activePlayerMesh.userData.putter) {
-    activePlayerMesh.userData.swingTimer = 0.28;
+    activePlayerMesh.userData.strokeT = 0;
+    activePlayerMesh.userData.strokePower = power;
   }
 }
 

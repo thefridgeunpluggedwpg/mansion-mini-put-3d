@@ -1,4 +1,5 @@
 import * as THREE from "../vendor/three.module.min.js";
+import { GLTFLoader } from "../vendor/GLTFLoader.js";
 
 // Material & geometry cache to keep draw calls and GPU memory ultra-low
 const _matCache = new Map();
@@ -305,6 +306,107 @@ export function buildKingswayMansion() {
   return g;
 }
 
+
+// --- Golden Boy statue: gold PBR + reflections + Blackcard crest on the book ---
+let _goldEnvTex = null;
+function goldEnvironmentTexture() {
+  if (_goldEnvTex) return _goldEnvTex;
+  const c = document.createElement("canvas");
+  c.width = 512; c.height = 256;
+  const ctx = c.getContext("2d");
+  // Bright studio-like surround: pale sky, warm-white horizon band, soft golden floor.
+  // Kept bright so flat faces (the medical bag, book edges) stay gold instead of mirroring dark ground.
+  const grd = ctx.createLinearGradient(0, 0, 0, 256);
+  grd.addColorStop(0.0, "#b9cbe0");
+  grd.addColorStop(0.38, "#f4efe2");
+  grd.addColorStop(0.50, "#fff6dc");
+  grd.addColorStop(0.60, "#f1d59a");
+  grd.addColorStop(0.80, "#c9a05a");
+  grd.addColorStop(1.0, "#8a6a36");
+  ctx.fillStyle = grd;
+  ctx.fillRect(0, 0, 512, 256);
+  // Soft bright highlight streaks so the gold catches long gleaming reflections
+  const spots = [[70, 100, 40, "#ffffff"], [200, 90, 30, "#fffbe8"], [340, 104, 44, "#ffffff"], [450, 92, 28, "#fff8e0"], [256, 20, 70, "#ffffff"]];
+  for (const [x, y, r, col] of spots) {
+    const rg = ctx.createRadialGradient(x, y, 0, x, y, r);
+    rg.addColorStop(0, col);
+    rg.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = rg;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  _goldEnvTex = tex;
+  return tex;
+}
+
+
+// Book cover plane in GLB space (Y-up): fitted to the flat front cover of the sculpted book.
+const BOOK_COVER = { cx: -0.10, cy: 0.19, cz: 0.3235, w: 0.40, h: 0.32, tiltX: -0.1595, tiltY: -0.0425 };
+
+let _statueProto = null;
+let _statueLoading = null;
+const _statueSlots = [];
+
+function prepareStatue(root) {
+  const env = goldEnvironmentTexture();
+  root.traverse((obj) => {
+    if (!obj.isMesh) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    const out = mats.map((m) => {
+      if (m && m.name === "bookLeather") {
+        return new THREE.MeshStandardMaterial({ name: "bookLeather", color: 0x0b0b0d, roughness: 0.55, metalness: 0.04, envMap: env, envMapIntensity: 0.35 });
+      }
+      return new THREE.MeshStandardMaterial({ name: "gold24k", color: 0xffc247, roughness: 0.24, metalness: 1.0, envMap: env, envMapIntensity: 1.25, emissive: 0x6b4708, emissiveIntensity: 0.3 });
+    });
+    obj.material = Array.isArray(obj.material) ? out : out[0];
+    obj.castShadow = true;
+    obj.receiveShadow = true;
+  });
+  // Gold Blackcard University crest on the matte black leather book cover
+  const B = BOOK_COVER;
+  const crest = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.25, 0.25),
+    new THREE.MeshStandardMaterial({ map: getBlackcardCrestTexture(), transparent: true, alphaTest: 0.35, color: 0xffd774, roughness: 0.28, metalness: 0.95, envMap: env, envMapIntensity: 1.5, emissive: 0x6a4606, emissiveIntensity: 0.25, polygonOffset: true, polygonOffsetFactor: -2 })
+  );
+  crest.position.set(B.cx, B.cy - 0.005, B.cz);
+  crest.lookAt(B.cx - B.tiltY, B.cy - 0.005 - B.tiltX, B.cz + 1);
+  // push slightly off the cover along its normal
+  const n = new THREE.Vector3(-B.tiltY, -B.tiltX, 1).normalize();
+  crest.position.addScaledVector(n, 0.006);
+  crest.name = "bookCrest";
+  root.add(crest);
+  return root;
+}
+
+function placeStatueInSlot(slot) {
+  if (!_statueProto) return;
+  const inst = _statueProto.clone(true);
+  // Normalize: feet at slot origin, ~2.9 world units tall, facing +Z
+  const box = new THREE.Box3().setFromObject(inst);
+  const size = new THREE.Vector3();
+  box.getSize(size);
+  const s = 2.9 / (size.y || 1);
+  inst.scale.setScalar(s);
+  const c = new THREE.Vector3();
+  box.getCenter(c);
+  inst.position.set(-c.x * s, -box.min.y * s, -c.z * s);
+  slot.add(inst);
+  slot.userData.goldenBoy = inst;
+}
+
+function loadGoldenBoyStatue(slot) {
+  _statueSlots.push(slot);
+  if (_statueProto) { placeStatueInSlot(slot); return; }
+  if (!_statueLoading) {
+    _statueLoading = new GLTFLoader().loadAsync("assets/tumnus-golden-boy.glb").then((gltf) => {
+      _statueProto = prepareStatue(gltf.scene);
+      for (const sl of _statueSlots) placeStatueInSlot(sl);
+    }).catch((err) => { console.error("Golden Boy statue failed to load", err); });
+  }
+}
+
 // --- ICONIC IAN TUMNUS STATUE FOUNTAIN (Centerpiece) ---
 export function buildTumnusFountain(radius = 2.6) {
   const g = new THREE.Group();
@@ -360,81 +462,15 @@ export function buildTumnusFountain(radius = 2.6) {
   statuePlinth.position.y = 1.48;
   g.add(pedBase, bowl, upperWater, statuePlinth);
 
-  // --- SCULPTED IAN TUMNUS FAUN STATUE ---
-  const tumnus = new THREE.Group();
-  tumnus.position.y = 1.66;
+  // --- 3D GOLDEN BOY TUMNUS STATUE (v1.4.0) ---
+  // Mesh generated from Kyler's all-gold Mansion Tumnus Golden Boy image with
+  // Hugging Face image-to-3D (tencent/Hunyuan3D-2), decimated to ~11.5k tris,
+  // with 24k gold + matte black leather book materials baked into the GLB.
+  const statueSlot = new THREE.Group();
+  statueSlot.position.y = 1.66;
+  g.add(statueSlot);
+  loadGoldenBoyStatue(statueSlot);
 
-  for (const s of [-1, 1]) {
-    const hoof = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.13, 0.18), darkStoneMat);
-    hoof.position.set(s * 0.13, 0.07, 0.02);
-    const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.055, 0.44, 7), bronzeMat);
-    shin.position.set(s * 0.13, 0.34, -0.02);
-    shin.rotation.x = 0.18;
-    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.075, 0.42, 7), bronzeMat);
-    thigh.position.set(s * 0.14, 0.70, 0.03);
-    thigh.rotation.x = -0.14;
-    tumnus.add(hoof, shin, thigh);
-  }
-
-  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.20, 0.17, 0.62, 10), bronzeMat);
-  torso.position.y = 1.18;
-  tumnus.add(torso);
-
-  const lArm = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.05, 0.50, 7), bronzeMat);
-  lArm.position.set(-0.28, 1.18, 0.12);
-  lArm.rotation.z = 0.38;
-  lArm.rotation.x = -0.4;
-  const rArm = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.05, 0.48, 7), bronzeMat);
-  rArm.position.set(0.26, 1.15, 0.10);
-  rArm.rotation.z = -0.25;
-  rArm.rotation.x = -0.35;
-  tumnus.add(lArm, rArm);
-
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 10), bronzeMat);
-  head.position.set(0, 1.66, 0.03);
-  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.19, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), darkStoneMat);
-  hair.position.set(0, 1.69, 0.02);
-  tumnus.add(head, hair);
-
-  for (const s of [-1, 1]) {
-    const horn = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.14, 6), darkStoneMat);
-    horn.position.set(s * 0.09, 1.86, 0.04);
-    horn.rotation.z = -s * 0.28;
-    horn.rotation.x = 0.12;
-    tumnus.add(horn);
-  }
-
-  // Iconic Red Scarf
-  const scarfNeck = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.055, 8, 14), scarfMat);
-  scarfNeck.rotation.x = Math.PI / 2;
-  scarfNeck.position.set(0, 1.48, 0.03);
-  const scarfTail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.44, 0.05), scarfMat);
-  scarfTail.position.set(-0.15, 1.06, 0.18);
-  scarfTail.rotation.z = 0.18;
-  tumnus.add(scarfNeck, scarfTail);
-
-  // Small wrapped Narnia parcel
-  const parcel = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.20, 0.18), stdMat(0x9a7554, 0.8));
-  parcel.position.set(0.06, 1.06, 0.25);
-  const stringV = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.21, 0.19), umbMat);
-  stringV.position.copy(parcel.position);
-  const stringH = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.03, 0.19), umbMat);
-  stringH.position.copy(parcel.position);
-  tumnus.add(parcel, stringV, stringH);
-
-  // Iconic Umbrella held over shoulder
-  const umbGroup = new THREE.Group();
-  umbGroup.position.set(-0.36, 1.45, 0.12);
-  umbGroup.rotation.z = 0.45;
-  umbGroup.rotation.x = -0.15;
-  const uShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.15, 6), darkStoneMat);
-  uShaft.position.y = 0.25;
-  const uCanopy = new THREE.Mesh(new THREE.ConeGeometry(0.46, 0.22, 10), umbMat);
-  uCanopy.position.y = 0.82;
-  umbGroup.add(uShaft, uCanopy);
-  tumnus.add(umbGroup);
-
-  g.add(tumnus);
 
   // Animated water droplets (single InstancedMesh instead of 10 individual meshes!)
   const dropGeo = new THREE.SphereGeometry(0.06, 6, 5);
@@ -447,7 +483,7 @@ export function buildTumnusFountain(radius = 2.6) {
   }
   g.add(dropMesh);
 
-  g.userData.updateFountain = (time) => {
+  g.userData.update = g.userData.updateFountain = (time) => {
     water.position.y = 0.39 + Math.sin(time * 2.6) * 0.014;
     waterMat.emissiveIntensity = 0.54 + Math.sin(time * 3.1) * 0.12;
     for (let i = 0; i < dropCount; i++) {

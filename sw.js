@@ -1,4 +1,4 @@
-const CACHE_NAME = "mmp3d-v1.3.1";
+const CACHE_NAME = "mmp3d-v1.4.0";
 const ASSETS = [
   "./",
   "./index.html",
@@ -9,6 +9,9 @@ const ASSETS = [
   "./fonts/barlow-condensed-700.woff2",
   "./fonts/dm-sans.woff2",
   "./vendor/three.module.min.js",
+  "./vendor/GLTFLoader.js",
+  "./vendor/BufferGeometryUtils.js",
+  "./assets/tumnus-golden-boy.glb",
   "./assets/blackcard-crest.png",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
