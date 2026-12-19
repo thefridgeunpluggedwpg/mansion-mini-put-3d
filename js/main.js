@@ -28,6 +28,7 @@ import {
   computeAimTrajectory,
 } from "./physics.js";
 import { sound } from "./audio.js";
+import { batchStaticMeshes, batchRigidSiblings } from "./batching.js";
 import {
   loadSave,
   writeSave,
@@ -134,11 +135,17 @@ const lockerTrailsEl = document.getElementById("locker-trails");
 const lockerPuttersEl = document.getElementById("locker-putters");
 
 // --- THREE.JS SETUP ---
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+// v1.4.2 perf: cap the drawing-buffer pixel ratio (fill-rate bound on phones / integrated GPUs)
+const IS_COARSE = (window.matchMedia && window.matchMedia("(pointer: coarse)").matches) || Math.min(window.innerWidth, window.innerHeight) <= 520;
+const DPR_MAX = IS_COARSE ? 1.25 : 1.5;
+const DPR_MIN = 1.0;
+let currentDpr = Math.min(window.devicePixelRatio || 1, DPR_MAX);
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: !IS_COARSE, powerPreference: "high-performance" });
+renderer.setPixelRatio(currentDpr);
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFShadowMap;
+// v1.4.2 perf: no real-time shadow-map pass (it re-drew every caster each frame).
+// Grounding comes from cheap blob shadows under the ball and golfer instead.
+renderer.shadowMap.enabled = false;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.12;
 
@@ -155,7 +162,7 @@ scene.add(hemiLight);
 
 const sunLight = new THREE.DirectionalLight(0xffe7be, 1.55);
 sunLight.position.set(16, 28, 14);
-sunLight.castShadow = true;
+sunLight.castShadow = false;
 sunLight.shadow.mapSize.set(1024, 1024);
 sunLight.shadow.camera.near = 2;
 sunLight.shadow.camera.far = 90;
@@ -168,13 +175,18 @@ scene.add(sunLight);
 
 const warmGlow = new THREE.PointLight(0xffb84d, 2.2, 34, 1.5);
 warmGlow.position.set(0, 5.5, -14);
+warmGlow.visible = false; // v1.4.2 perf: per-pixel point light cost, visually negligible (measured)
 scene.add(warmGlow);
 
 const fountainGlow = new THREE.PointLight(0x7dd3fc, 1.2, 18, 1.6);
 fountainGlow.position.set(0, 2.5, 0);
+fountainGlow.visible = false; // v1.4.2 perf: per-pixel point light cost, visually negligible (measured)
 scene.add(fountainGlow);
 
 buildWorldBackdrop(scene);
+{
+  batchStaticMeshes(scene.getObjectByName("worldBackdrop"));
+}
 
 // Shared textures
 const turfTex = createTurfTexture();
@@ -193,7 +205,7 @@ scene.add(showcaseGroup);
 // Golf Ball
 const ballMesh = new THREE.Mesh(
   new THREE.SphereGeometry(BALL_RADIUS, 20, 16),
-  new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.25, metalness: 0.05 })
+  new THREE.MeshLambertMaterial({ color: 0xffffff })
 );
 ballMesh.castShadow = true;
 scene.add(ballMesh);
@@ -250,6 +262,58 @@ const readyRing2 = new THREE.Mesh(
 readyRing2.rotation.x = -Math.PI / 2;
 readyRing2.visible = false;
 scene.add(readyRing2);
+
+
+// v1.4.2: soft blob shadows (replace the real-time shadow map)
+function makeBlobTexture() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 64;
+  const ctx = c.getContext("2d");
+  const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 31);
+  g.addColorStop(0, "rgba(0,0,0,0.55)");
+  g.addColorStop(0.55, "rgba(0,0,0,0.32)");
+  g.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(c);
+  return t;
+}
+const blobTex = makeBlobTexture();
+function makeBlob(radius) {
+  const m = new THREE.Mesh(
+    new THREE.PlaneGeometry(radius * 2, radius * 2),
+    new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false, opacity: 0.85 })
+  );
+  m.rotation.x = -Math.PI / 2;
+  m.renderOrder = 2;
+  m.userData.noBatch = true;
+  return m;
+}
+const ballBlob = makeBlob(BALL_RADIUS * 2.1);
+const golferBlob = makeBlob(0.95);
+const showcaseBlob = makeBlob(1.05);
+scene.add(ballBlob, golferBlob, showcaseBlob);
+
+function updateBlobShadows() {
+  const playing = (mode === "playing" || mode === "sunk") && holeGroup.visible;
+  ballBlob.visible = playing && ballMesh.visible && !ball.sunk;
+  golferBlob.visible = playing && !!activePlayerMesh && activePlayerMesh.visible;
+  showcaseBlob.visible = mode === "title" && showcaseGroup.visible && !!showcaseCharMesh;
+  if (ballBlob.visible) {
+    const gy = sampleSurface(HOLES[holeIndex], ball.x, ball.z).y;
+    ballBlob.position.set(ball.x + 0.05, gy + 0.012, ball.z + 0.04);
+    const lift = Math.max(0, ball.y - gy);
+    ballBlob.material.opacity = 0.85 / (1 + lift * 1.5);
+  }
+  if (golferBlob.visible) {
+    const gx = activePlayerMesh.position.x, gz = activePlayerMesh.position.z;
+    const gy = sampleSurface(HOLES[holeIndex], gx, gz).y;
+    golferBlob.position.set(gx + 0.08, gy + 0.014, gz + 0.06);
+  }
+  if (showcaseBlob.visible) {
+    showcaseBlob.position.set(showcaseCharMesh.position.x, 0.225, showcaseCharMesh.position.z);
+  }
+}
 
 // Confetti burst particles
 const confettiParticles = [];
@@ -344,7 +408,7 @@ function buildTitleShowcase() {
   // Stone showcase pedestal
   const ped = new THREE.Mesh(
     new THREE.CylinderGeometry(0.95, 1.15, 0.22, 24),
-    new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.7 })
+    new THREE.MeshLambertMaterial({ color: 0xd1d5db })
   );
   ped.position.set(0, 0.11, 0);
   ped.receiveShadow = true;
@@ -370,6 +434,7 @@ function buildTitleShowcase() {
   showcaseGroup.add(lamp);
 
   refreshShowcaseCharacter();
+  batchShowcase();
 }
 
 let showcaseSpinKick = 0;
@@ -387,6 +452,14 @@ function updateCharMarker() {
   charMarkerEl.style.transform = `translateX(${x.toFixed(1)}px)`;
 }
 
+function batchShowcase() {
+  const skip = new Set();
+  if (showcaseCharMesh) skip.add(showcaseCharMesh);
+  showcaseGroup.traverse((o) => { if (o.userData && ("goldenBoy" in o.userData)) skip.add(o); });
+  batchStaticMeshes(showcaseGroup, skip);
+  if (showcaseCharMesh) batchRigidSiblings(showcaseCharMesh);
+}
+
 function refreshShowcaseCharacter(turnDir = 0) {
   if (showcaseCharMesh) {
     showcaseGroup.remove(showcaseCharMesh);
@@ -399,6 +472,7 @@ function refreshShowcaseCharacter(turnDir = 0) {
     showcaseSpinKick = turnDir * 2.8;
   }
   showcaseGroup.add(showcaseCharMesh);
+  batchRigidSiblings(showcaseCharMesh);
 
   const meta = getCharacterMeta(save.characterId);
   charNameEl.textContent = meta.name;
@@ -411,9 +485,9 @@ function refreshShowcaseCharacter(turnDir = 0) {
 
 // --- BUILD 3D HOLE ---
 const _wallMats = {
-  marble: new THREE.MeshStandardMaterial({ color: 0xeae6dc, roughness: 0.50, metalness: 0.08 }),
-  timber: new THREE.MeshStandardMaterial({ color: 0x6f4323, roughness: 0.75, metalness: 0.04 }),
-  stone: new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.78, metalness: 0.06 }),
+  marble: new THREE.MeshLambertMaterial({ color: 0xeae6dc }),
+  timber: new THREE.MeshLambertMaterial({ color: 0x6f4323 }),
+  stone: new THREE.MeshLambertMaterial({ color: 0x94a3b8 }),
 };
 function getWallMaterial(style) {
   return _wallMats[style] || _wallMats.stone;
@@ -458,9 +532,9 @@ function loadHole(idx) {
     let tileWorld = TURF_CELL * TURF_CELLS_PER_TILE;
     let tex = null;
     if (s.type === "sand") {
-      mat = new THREE.MeshStandardMaterial({ map: sandTex, roughness: 0.95, metalness: 0.02 });
+      mat = new THREE.MeshLambertMaterial({ map: sandTex });
     } else if (s.type === "boost") {
-      mat = new THREE.MeshStandardMaterial({ map: boostTex, emissive: 0x0891b2, emissiveIntensity: 0.35, roughness: 0.4 });
+      mat = new THREE.MeshLambertMaterial({ map: boostTex, emissive: 0x0891b2, emissiveIntensity: 0.35 });
     } else {
       tex = turfTex.clone();
       tex.needsUpdate = true;
@@ -468,7 +542,7 @@ function loadHole(idx) {
       tileWorld = TURF_CELL * TURF_CELLS_PER_TILE;
       tex.repeat.set(s.w / tileWorld, s.d / tileWorld);
       tex.offset.set((s.x - s.w * 0.5) / tileWorld, (s.z - s.d * 0.5) / tileWorld);
-      mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85, metalness: 0.02 });
+      mat = new THREE.MeshLambertMaterial({ map: tex });
     }
 
     if (s.type === "ramp" && typeof s.yStart === "number") {
@@ -549,7 +623,7 @@ function loadHole(idx) {
     const col = b.style === "gold" ? 0xf4c542 : b.style === "marble" ? 0xe2e8f0 : 0xb45309;
     const cyl = new THREE.Mesh(
       new THREE.CylinderGeometry(b.r, b.r * 1.04, 0.58, 18),
-      new THREE.MeshStandardMaterial({ color: col, roughness: 0.38, metalness: b.style === "gold" ? 0.65 : 0.15 })
+      new THREE.MeshLambertMaterial({ color: col })
     );
     cyl.position.set(b.x, by + 0.29, b.z);
     cyl.castShadow = true;
@@ -557,7 +631,7 @@ function loadHole(idx) {
     if (b.bouncy) {
       const band = new THREE.Mesh(
         new THREE.TorusGeometry(b.r + 0.02, 0.06, 8, 20),
-        new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xdc2626, emissiveIntensity: 0.35 })
+        new THREE.MeshLambertMaterial({ color: 0xef4444, emissive: 0xdc2626, emissiveIntensity: 0.35 })
       );
       band.rotation.x = Math.PI / 2;
       band.position.set(b.x, by + 0.32, b.z);
@@ -571,10 +645,11 @@ function loadHole(idx) {
     const col = m.style === "crimson" ? 0xb91c1c : 0xd99d1e;
     const mesh = new THREE.Mesh(
       new THREE.BoxGeometry(m.w, 0.58, m.d),
-      new THREE.MeshStandardMaterial({ color: col, roughness: 0.35, metalness: 0.35 })
+      new THREE.MeshLambertMaterial({ color: col })
     );
     mesh.position.set(m.x, my + 0.29, m.z);
     mesh.castShadow = true;
+    mesh.userData.noBatch = true; // moving obstacle
     holeGroup.add(mesh);
     activeMovers.push({ def: m, mesh, baseY: my });
   }
@@ -583,7 +658,7 @@ function loadHole(idx) {
   const startY = sampleSurface(hole, hole.start[0], hole.start[1]).y;
   const teeMat = new THREE.Mesh(
     new THREE.CylinderGeometry(0.48, 0.48, 0.03, 20),
-    new THREE.MeshStandardMaterial({ color: 0x166534, roughness: 0.9 })
+    new THREE.MeshLambertMaterial({ color: 0x166534 })
   );
   teeMat.position.set(hole.start[0], startY + 0.015, hole.start[1]);
   holeGroup.add(teeMat);
@@ -596,7 +671,7 @@ function loadHole(idx) {
   cupHole.position.set(hole.cup[0], cupY + 0.005, hole.cup[1]);
   const cupRim = new THREE.Mesh(
     new THREE.TorusGeometry(CUP_RADIUS + 0.02, 0.035, 8, 24),
-    new THREE.MeshStandardMaterial({ color: 0xf4c542, roughness: 0.3, metalness: 0.7 })
+    new THREE.MeshLambertMaterial({ color: 0xf4c542 })
   );
   cupRim.rotation.x = Math.PI / 2;
   cupRim.position.set(hole.cup[0], cupY + 0.02, hole.cup[1]);
@@ -604,25 +679,26 @@ function loadHole(idx) {
 
   // 3D Flagpole + Real Blackcard University Crest Flag!
   activeFlagGroup = new THREE.Group();
+  activeFlagGroup.userData.noBatch = true; // flutters
   activeFlagGroup.position.set(hole.cup[0], cupY, hole.cup[1]);
   const pole = new THREE.Mesh(
     new THREE.CylinderGeometry(0.032, 0.032, 2.7, 8),
-    new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.3, metalness: 0.5 })
+    new THREE.MeshLambertMaterial({ color: 0xf8fafc })
   );
   pole.position.y = 1.35;
   const finial = new THREE.Mesh(
     new THREE.SphereGeometry(0.075, 10, 8),
-    new THREE.MeshStandardMaterial({ color: 0xf4c542, roughness: 0.25, metalness: 0.85 })
+    new THREE.MeshLambertMaterial({ color: 0xf4c542 })
   );
   finial.position.y = 2.72;
   const flagBack = new THREE.Mesh(
     new THREE.BoxGeometry(1.05, 0.76, 0.03),
-    new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.45, metalness: 0.2 })
+    new THREE.MeshLambertMaterial({ color: 0x111827 })
   );
   flagBack.position.set(0.54, 2.26, 0);
   const flagGoldBorder = new THREE.Mesh(
     new THREE.BoxGeometry(1.11, 0.82, 0.02),
-    new THREE.MeshStandardMaterial({ color: 0xf4c542, roughness: 0.3, metalness: 0.75 })
+    new THREE.MeshLambertMaterial({ color: 0xf4c542 })
   );
   flagGoldBorder.position.set(0.54, 2.26, 0);
   const crestFront = new THREE.Mesh(
@@ -687,6 +763,16 @@ function loadHole(idx) {
   activePlayerMesh.scale.setScalar(2.40); // v1.3.1: +30% vs golf ball
   holeGroup.add(activePlayerMesh);
 
+  // v1.4.2: merge static hole scenery into one mesh per material (statue, golfer, flag,
+  // movers, animated water stay separate)
+  {
+    const skip = new Set([activePlayerMesh]);
+    holeGroup.traverse((o) => { if (o.userData && ("goldenBoy" in o.userData)) skip.add(o); });
+    batchStaticMeshes(holeGroup, skip);
+    batchRigidSiblings(activePlayerMesh);
+    if (activeFlagGroup) batchRigidSiblings(activeFlagGroup);
+  }
+
   syncBallMesh();
   updateHUD();
   snapCameraToBall();
@@ -725,7 +811,7 @@ function powerHex(p) {
 }
 
 function updateAimVisuals() {
-  if (!aim.active || aim.power < 0.05) {
+  if (!aim.active || aim.power < MIN_PUTT_POWER) {
     hideAimVisuals();
     return;
   }
@@ -902,7 +988,7 @@ function swingDirForSide() {
 }
 
 function executeShot(dirX, dirZ, power) {
-  if (ball.moving || ball.sunk || power < 0.05) return;
+  if (ball.moving || ball.sunk || power < MIN_PUTT_POWER) return;
   ball.safeX = ball.x;
   ball.safeZ = ball.z;
   ball.vx = dirX * power * MAX_SHOT_SPEED;
@@ -927,7 +1013,18 @@ function executeShot(dirX, dirZ, power) {
 // --- POINTER CONTROLS ---
 // Touch near the ball = drag-back slingshot putt. Touch anywhere else = free camera orbit.
 const PUTT_GRAB_RADIUS = 95;   // px around the ball's screen position
-const CANCEL_RADIUS = 42;      // px: drag back this close to the ball = release to cancel
+// v1.4.2: power scales from 0% right at the drag origin. The old 42px cancel ring around the
+// ball meant the first power you could ever see was ~25-40% (the "starts at 30%" bug).
+const PUTT_DEADZONE = 6;       // px of pull from the drag origin that still reads 0% (tap = cancel)
+const CANCEL_RADIUS = 16;      // px: after pulling out, dragging back this close to the ball = release to cancel
+const MIN_PUTT_POWER = 0.008;  // releasing above this putts (1% gentle tap-ins allowed)
+
+// Pull distance -> power. Starts at 0 just past the deadzone, eases in gently so short
+// pulls are delicate tap-ins, and reaches exactly 100% at full pull.
+function powerFromPull(pullLen, maxPull) {
+  const t = Math.max(0, Math.min(1, (pullLen - PUTT_DEADZONE) / Math.max(1, maxPull - PUTT_DEADZONE)));
+  return Math.pow(t, 1.3);
+}
 const btnCancelPutt = document.getElementById("btn-cancel-putt");
 aim.cancelling = false;
 aim.orbitLastX = 0;
@@ -994,6 +1091,7 @@ canvas.addEventListener("pointerdown", (e) => {
     aim.active = true;
     aim.orbiting = false;
     aim.power = 0;
+    aim.pulledOut = false;
     btnCancelPutt.classList.remove("hidden");
   } else {
     aim.orbiting = true;
@@ -1020,13 +1118,16 @@ canvas.addEventListener("pointermove", (e) => {
   if (aim.active && !ball.moving && !ball.sunk) {
     const pullLen = Math.hypot(aim.startX - e.clientX, aim.startY - e.clientY);
     const maxPull = Math.min(185, window.innerHeight * 0.25);
-    const normPower = Math.min(1, pullLen / maxPull);
+    const normPower = powerFromPull(pullLen, maxPull);
     const bp = ballScreenPos();
-    const backNearBall = Math.hypot(e.clientX - bp.x, e.clientY - bp.y) <= CANCEL_RADIUS;
+    // "Back near the ball" only cancels once the player has actually pulled out past the cancel ring
+    const distToBall = Math.hypot(e.clientX - bp.x, e.clientY - bp.y);
+    if (distToBall > CANCEL_RADIUS + 6) aim.pulledOut = true;
+    const backNearBall = !!aim.pulledOut && distToBall <= CANCEL_RADIUS;
 
-    if (pullLen < 14 || backNearBall) {
+    if (pullLen < PUTT_DEADZONE || backNearBall || normPower < MIN_PUTT_POWER) {
       aim.power = 0;
-      if (pullLen >= 14 || aim.cancelling || backNearBall) {
+      if (pullLen >= PUTT_DEADZONE || aim.cancelling || backNearBall) {
         // dragged out and came back: show release-to-cancel
         setCancelling(true);
         powerWrap.classList.remove("hidden");
@@ -1066,7 +1167,7 @@ canvas.addEventListener("pointermove", (e) => {
 
 function releasePointer(e) {
   if (aim.pointerId !== e.pointerId) return;
-  if (aim.active && !aim.cancelling && aim.power >= 0.05 && !ball.moving && !ball.sunk) {
+  if (aim.active && !aim.cancelling && aim.power >= MIN_PUTT_POWER && !ball.moving && !ball.sunk) {
     executeShot(aim.dirX, aim.dirZ, aim.power);
   }
   cancelPutt();
@@ -1510,6 +1611,34 @@ window.addEventListener("orientationchange", () => {
 if (window.visualViewport) window.visualViewport.addEventListener("resize", handleViewportChange);
 handleViewportChange();
 
+// v1.4.2: adaptive resolution. If sustained frame time is slow (weak phone / integrated GPU),
+// step the pixel ratio down toward 1.0; step back up if there is plenty of headroom.
+const _adapt = { frames: 0, acc: 0, last: 0, cooldown: 0 };
+function adaptResolution(now) {
+  const a = _adapt;
+  if (a.last) {
+    const d = now - a.last;
+    if (d < 250) { a.acc += d; a.frames++; }
+  }
+  a.last = now;
+  if (a.frames < 45) return;
+  const avg = a.acc / a.frames;
+  a.frames = 0; a.acc = 0;
+  if (now < a.cooldown) return;
+  const native = window.devicePixelRatio || 1;
+  if (avg > 21.5 && currentDpr > DPR_MIN) {
+    currentDpr = Math.max(DPR_MIN, +(currentDpr - 0.25).toFixed(2));
+    renderer.setPixelRatio(currentDpr);
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    a.cooldown = now + 1500;
+  } else if (avg < 17.2 && currentDpr < Math.min(native, DPR_MAX)) {
+    currentDpr = Math.min(Math.min(native, DPR_MAX), +(currentDpr + 0.25).toFixed(2));
+    renderer.setPixelRatio(currentDpr);
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    a.cooldown = now + 4000;
+  }
+}
+
 // --- MAIN LOOP ---
 let lastTime = performance.now();
 
@@ -1607,7 +1736,7 @@ function animate(now) {
     }
 
     // Keep live aiming arc updated against moving obstacles while dragging
-    if (aim.active && aim.power >= 0.05) {
+    if (aim.active && aim.power >= MIN_PUTT_POWER) {
       updateAimVisuals();
     }
   }
@@ -1662,8 +1791,10 @@ function animate(now) {
     }
   }
 
+  updateBlobShadows();
   updateCamera(dt);
   renderer.render(scene, camera);
+  adaptResolution(now);
 }
 
 // --- INIT ---
@@ -1680,6 +1811,7 @@ window.__MMP_DEBUG__ = {
     calls: renderer.info.render.calls,
     triangles: renderer.info.render.triangles,
     geometries: renderer.info.memory.geometries,
+    programs: renderer.info.programs.length, dpr: renderer.getPixelRatio(),
   }),
   getState: () => ({
     mode,

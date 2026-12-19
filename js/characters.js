@@ -154,7 +154,7 @@ function addCatEyeShades(head) {
 }
 
 function mat(color, roughness = 0.55, metalness = 0.08, extras = {}) {
-  return new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extras });
+  return new THREE.MeshLambertMaterial({ color, ...extras });
 }
 
 function addPutter(parent, charId, putterId = "standard") {

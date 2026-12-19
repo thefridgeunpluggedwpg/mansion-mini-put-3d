@@ -1,4 +1,4 @@
-const CACHE_NAME = "mmp3d-v1.4.1";
+const CACHE_NAME = "mmp3d-v1.4.2";
 const ASSETS = [
   "./",
   "./index.html",
@@ -17,6 +17,7 @@ const ASSETS = [
   "./icons/icon-512.png",
   "./js/main.js",
   "./js/environment.js",
+  "./js/batching.js",
   "./js/characters.js",
   "./js/holes.js",
   "./js/physics.js",

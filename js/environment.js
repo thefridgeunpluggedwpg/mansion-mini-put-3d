@@ -8,12 +8,14 @@ function stdMat(color, roughness = 0.7, metalness = 0.08, extra = null) {
     const k = color + "_" + roughness + "_" + metalness;
     let m = _matCache.get(k);
     if (!m) {
-      m = new THREE.MeshStandardMaterial({ color, roughness, metalness });
+      m = new THREE.MeshLambertMaterial({ color });
       _matCache.set(k, m);
     }
     return m;
   }
-  return new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra });
+  // v1.4.2: Lambert (cheap per-pixel lighting) for all static scenery; PBR stays on the Golden Boy statue only
+  const { roughness: _r, metalness: _m, ...rest } = extra || {};
+  return new THREE.MeshLambertMaterial({ color, ...rest });
 }
 
 // Shared reusable dummy for InstancedMesh matrix baking (zero runtime allocation)
@@ -151,7 +153,7 @@ function makeSignTexture(text) {
 // Shared low-poly prop geometries
 const _leafGeo = new THREE.DodecahedronGeometry(0.24, 0);
 const _bloomGeo = new THREE.IcosahedronGeometry(0.125, 0);
-const _whiteMatForInst = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55, metalness: 0.04 });
+const _whiteMatForInst = new THREE.MeshLambertMaterial({ color: 0xffffff });
 const _leafMatShared = stdMat(0x2d7a46, 0.82, 0.02);
 const _stoneMatShared = stdMat(0xd4d0c5, 0.82, 0.05);
 const _soilMatShared = stdMat(0x4a3222, 0.95, 0.02);
@@ -475,6 +477,7 @@ export function buildTumnusFountain(radius = 2.6) {
   // Shimmering animated water disc
   const water = new THREE.Mesh(new THREE.CylinderGeometry(radius - 0.14, radius - 0.14, 0.08, 28), waterMat);
   water.position.y = 0.39;
+  water.userData.noBatch = true; // animated bob
   g.add(water);
 
   // Flower ring around basin base (single InstancedMesh!)
@@ -506,6 +509,7 @@ export function buildTumnusFountain(radius = 2.6) {
   // with 24k gold + matte black leather book materials baked into the GLB.
   const statueSlot = new THREE.Group();
   statueSlot.position.y = 1.66;
+  statueSlot.userData.goldenBoy = null; // marks the slot so static batching leaves the PBR statue alone
   g.add(statueSlot);
   loadGoldenBoyStatue(statueSlot);
 
@@ -515,6 +519,7 @@ export function buildTumnusFountain(radius = 2.6) {
   const dropMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe });
   const dropCount = 10;
   const dropMesh = new THREE.InstancedMesh(dropGeo, dropMat, dropCount);
+  dropMesh.userData.noBatch = true; // animated droplets
   const dropData = [];
   for (let i = 0; i < dropCount; i++) {
     dropData.push({ angle: (i / dropCount) * Math.PI * 2, phase: (i / dropCount) * Math.PI * 2 });
@@ -590,6 +595,7 @@ export function buildEstateTree(scale = 1.0) {
 // ============================================================================
 export function buildWorldBackdrop(scene) {
   const g = new THREE.Group();
+  g.name = "worldBackdrop";
 
   // --- Materials ---
   const lawnMat = stdMat(0x215836, 0.90, 0.02);
