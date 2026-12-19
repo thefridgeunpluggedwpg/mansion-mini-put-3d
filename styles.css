@@ -515,3 +515,92 @@ button { font-family: inherit; color: inherit; }
   #title-screen .gbtn-cta { font-size: 20px; padding: 7px 12px 8px; }
   #title-screen .gbtn-ivory { padding: 6px 10px 7px; font-size: 14px; }
 }
+
+/* ===== v1.2.0: short landscape screens (phones sideways, 375–412px tall) ===== */
+@media (orientation: landscape) and (max-height: 520px) {
+  /* safe areas for notches on either side */
+  #title-screen {
+    padding-left: max(12px, env(safe-area-inset-left));
+    padding-right: max(12px, env(safe-area-inset-right));
+    padding-top: max(6px, env(safe-area-inset-top));
+    padding-bottom: max(8px, env(safe-area-inset-bottom));
+  }
+  .hud-top {
+    left: max(8px, env(safe-area-inset-left));
+    right: max(8px, env(safe-area-inset-right));
+  }
+  .hud-right-tools {
+    right: max(8px, env(safe-area-inset-right));
+    top: calc(max(8px, env(safe-area-inset-top)) + 58px);
+    display: grid; grid-template-columns: repeat(2, 42px); gap: 8px;
+  }
+  .hud-right-tools .round-btn { width: 42px; height: 42px; }
+  .hud-right-tools .round-btn svg { width: 21px; height: 21px; }
+  .hud-bottom { bottom: max(8px, env(safe-area-inset-bottom)); }
+  .cancel-putt { left: max(10px, env(safe-area-inset-left)); bottom: calc(max(8px, env(safe-area-inset-bottom)) + 4px); width: 46px; height: 46px; }
+
+  .modal {
+    padding: max(6px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+  }
+
+  /* Scorecard: table on the left, totals + buttons on the right */
+  #scorecard-modal .paper-card {
+    max-width: 780px; max-height: calc(100vh - 14px); overflow: hidden;
+    display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+    column-gap: 14px; align-content: start;
+    padding-bottom: 8px;
+  }
+  #scorecard-modal .paper-head { grid-column: 1 / -1; margin-bottom: 6px; padding-top: 5px; padding-bottom: 5px; }
+  #scorecard-modal .paper-head h2 { font-size: 19px; }
+  #scorecard-modal .mini-crest { width: 36px; height: 36px; }
+  #scorecard-modal .sc-cols-head { grid-column: 1; }
+  #scorecard-modal .sc-grid { grid-column: 1; }
+  #scorecard-modal .sc-legend { grid-column: 1; margin: 5px 0 2px; }
+  #scorecard-modal .sc-row { padding: 2px 0; }
+  #scorecard-modal .sc-s { width: 23px; height: 23px; font-size: 15px; }
+  #scorecard-modal .sc-summary { grid-column: 2; grid-row: 2 / span 2; align-self: start; margin-top: 0; grid-template-columns: 1fr; }
+  #scorecard-modal .sc-summary > div { display: flex; justify-content: space-between; align-items: center; padding: 4px 10px; }
+  #scorecard-modal .sc-summary > div + div { border-left: none; border-top: 2px solid #C99A3B; }
+  #scorecard-modal .modal-actions { grid-column: 2; margin-top: 8px; gap: 8px; }
+  #scorecard-modal .modal-actions .gbtn { padding: 7px 10px 8px; font-size: 14px; }
+  #scorecard-modal .paper-footer { grid-column: 2; margin-top: 6px; }
+
+  /* Locker: trails and putters side by side */
+  #locker-modal .paper-card {
+    max-width: 780px; max-height: calc(100vh - 14px); overflow: hidden;
+    display: grid; grid-template-columns: 1fr 1fr; column-gap: 14px; align-content: start;
+  }
+  #locker-modal .paper-head { grid-column: 1 / -1; margin-bottom: 6px; padding-top: 5px; padding-bottom: 5px; }
+  #locker-modal .mini-crest { width: 36px; height: 36px; }
+  #locker-modal .locker-section { margin-bottom: 4px; }
+  #locker-modal .locker-grid { gap: 8px 8px; }
+  #locker-modal .locker-item { padding: 5px 9px 6px; }
+  #locker-modal .privacy-note { grid-column: 1 / -1; margin-top: 4px; padding-top: 5px; }
+  #locker-modal .paper-footer { grid-column: 1 / -1; margin-top: 2px; }
+
+  /* Hole complete: stats on the left, buttons on the right */
+  #hole-complete-modal .banner-card {
+    max-width: 620px; margin-top: 18px;
+    display: grid; grid-template-columns: 1fr 1fr; column-gap: 14px;
+    padding: 34px 14px 12px;
+  }
+  #hole-complete-modal .ribbon { height: 50px; top: -22px; }
+  #hole-complete-modal .ribbon-text { font-size: 26px; }
+  #hole-complete-modal .hc-subtitle { grid-column: 1 / -1; }
+  #hole-complete-modal .hc-stars { grid-column: 1; align-self: center; margin-bottom: 0; }
+  #hole-complete-modal .hc-grid { grid-column: 1; margin-bottom: 0; }
+  #hole-complete-modal .hc-stars { grid-row: 2; }
+  #hole-complete-modal .hc-grid { grid-row: 3; }
+  #hole-complete-modal .modal-actions { grid-column: 2; grid-row: 2 / span 2; align-self: center; margin-top: 0; gap: 9px; }
+}
+@media (orientation: landscape) and (max-height: 380px) {
+  #scorecard-modal .paper-card { padding-bottom: 5px; }
+  #scorecard-modal .paper-footer { margin-top: 3px; font-size: 10px; }
+  #scorecard-modal .modal-actions { margin-top: 6px; }
+  #scorecard-modal .sc-row { padding: 1px 0; }
+  #scorecard-modal .sc-s { width: 21px; height: 21px; }
+  #scorecard-modal .paper-head { margin-bottom: 4px; }
+}
+@media (orientation: landscape) and (max-height: 380px) {
+  #scorecard-modal .paper-footer { white-space: nowrap; font-size: 9px; }
+}

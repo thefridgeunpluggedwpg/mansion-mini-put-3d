@@ -1142,7 +1142,8 @@ function updateCamera(dt) {
     );
   }
 
-  const lerpK = 1 - Math.exp(-5.5 * dt);
+  let lerpK = 1 - Math.exp(-5.5 * dt);
+  if (cameraSnapFrames > 0) { lerpK = 1; cameraSnapFrames--; }
   camera.position.lerp(camTargetPos, lerpK);
   camera.lookAt(camTargetLook);
 }
@@ -1432,11 +1433,29 @@ btnReplayHole.addEventListener("click", () => {
   loadHole(holeIndex);
 });
 
-window.addEventListener("resize", () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
+function handleViewportChange() {
+  const W = window.innerWidth, H = window.innerHeight;
+  camera.aspect = W / H;
+  // Slightly narrower vertical FOV on wide landscape phones keeps the ball & aim arc readable
+  camera.fov = (W > H && H <= 520) ? 46 : 50;
   camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setSize(W, H);
+  camera.clearViewOffset();
+  // Reframe immediately after rotation (no stale lerp from the old aspect)
+  if (mode !== "title" && cameraMode !== "overview") {
+    // keep current orbit but snap follow camera to its target on next frames quickly
+    cameraSnapFrames = 3;
+  }
+}
+let cameraSnapFrames = 0;
+window.addEventListener("resize", handleViewportChange);
+window.addEventListener("orientationchange", () => {
+  handleViewportChange();
+  setTimeout(handleViewportChange, 120);
+  setTimeout(handleViewportChange, 400);
 });
+if (window.visualViewport) window.visualViewport.addEventListener("resize", handleViewportChange);
+handleViewportChange();
 
 // --- MAIN LOOP ---
 let lastTime = performance.now();
