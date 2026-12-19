@@ -1053,8 +1053,17 @@ function updateTitleCamera() {
   const logo = document.querySelector(".logo-lockup");
   const dock = document.querySelector(".char-dock");
   if (!logo || !dock || !showcaseCharMesh) return;
-  const topLimit = logo.getBoundingClientRect().bottom + 14;
-  const botLimit = dock.getBoundingClientRect().top - 12;
+  let topLimit = logo.getBoundingClientRect().bottom + 14;
+  let botLimit = dock.getBoundingClientRect().top - 12;
+  const sideLayout = !portrait && H <= 520;
+  let hShift = 0;
+  if (sideLayout) {
+    // landscape: character sits in the open area left of the right-hand dock
+    topLimit = 10;
+    botLimit = H - 10;
+    const dockLeft = dock.getBoundingClientRect().left;
+    hShift = (dockLeft / 2) - (W / 2); // negative = move image left
+  }
   if (botLimit - topLimit < 80) return;
 
   // Measure projected vertical extent of pedestal + character (character rotates, so use a radius)
@@ -1080,8 +1089,8 @@ function updateTitleCamera() {
   const have = (minY + maxY) / 2;
   // shift the rendered image so the subject centers in the open window
   const shift = want - have; // px downwards
-  if (Math.abs(shift) > 0.5) {
-    camera.setViewOffset(W, H, 0, -shift, W, H);
+  if (Math.abs(shift) > 0.5 || Math.abs(hShift) > 0.5) {
+    camera.setViewOffset(W, H, -hShift, -shift, W, H);
   }
   titleViewShift = shift;
 }

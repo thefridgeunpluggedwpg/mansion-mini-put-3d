@@ -1,4 +1,4 @@
-/* Mansion Mini Put 3D — v1.1.0 Country-Club Arcade UI */
+/* Mansion Mini Put 3D — v1.1.1 Country-Club Arcade UI */
 @font-face { font-family: "Fraunces"; src: url("./fonts/fraunces.woff2") format("woff2"); font-weight: 700 900; font-display: swap; }
 @font-face { font-family: "Fredoka"; src: url("./fonts/fredoka.woff2") format("woff2"); font-weight: 500 700; font-display: swap; }
 
@@ -494,4 +494,24 @@ button { font-family: inherit; color: inherit; }
 @media (min-width: 900px) and (min-height: 600px) {
   .logo-title { font-size: 44px; }
   .crest-coin { width: 84px; height: 84px; }
+}
+
+/* Landscape phones: logo top-left, controls in a right-hand column, character visible center-left */
+@media (orientation: landscape) and (max-height: 520px) {
+  #title-screen { flex-direction: row; align-items: flex-start; justify-content: space-between; padding: 8px 12px; }
+  #title-screen .logo-lockup { align-self: flex-start; transform: scale(0.72); transform-origin: top left; }
+  #title-screen .title-spacer { display: none; }
+  #title-screen .char-dock {
+    align-self: center; width: 44%; max-width: 330px; gap: 6px;
+    margin-left: auto;
+  }
+  #title-screen .nameplate { max-width: none; }
+  #title-screen .char-name { font-size: 18px; }
+  #title-screen .char-token { width: 34px; height: 34px; }
+  #title-screen .char-token svg { width: 26px; height: 26px; }
+  #title-screen .char-tokens { gap: 5px; }
+  #title-screen .brass-arrow { width: 40px; height: 40px; }
+  #title-screen .title-actions { gap: 6px; }
+  #title-screen .gbtn-cta { font-size: 20px; padding: 7px 12px 8px; }
+  #title-screen .gbtn-ivory { padding: 6px 10px 7px; font-size: 14px; }
 }

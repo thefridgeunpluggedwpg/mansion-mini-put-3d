@@ -1,4 +1,4 @@
-const CACHE_NAME = "mmp3d-v1.1.0";
+const CACHE_NAME = "mmp3d-v1.1.1";
 const ASSETS = [
   "./",
   "./index.html",
@@ -35,7 +35,14 @@ self.addEventListener("activate", (e) => {
 
 self.addEventListener("fetch", (e) => {
   if (e.request.method !== "GET") return;
+  // Network-first so a new build shows on the first open; fall back to cache offline.
   e.respondWith(
-    caches.match(e.request).then((cached) => cached || fetch(e.request))
+    fetch(e.request).then((res) => {
+      if (res && res.ok) {
+        const copy = res.clone();
+        caches.open(CACHE_NAME).then((c) => c.put(e.request, copy));
+      }
+      return res;
+    }).catch(() => caches.match(e.request).then((cached) => cached || caches.match("./index.html")))
   );
 });
