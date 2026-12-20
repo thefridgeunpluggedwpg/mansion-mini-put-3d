@@ -9,13 +9,34 @@ export function getMoverRect(mover, time) {
   return { cx, cz, hw: mover.w * 0.5, hd: mover.d * 0.5 };
 }
 
+// v1.4.3: optional polygon surfaces ({ poly: [[x, z], ...] }) for corner patches that
+// axis-aligned rects can't cover (e.g. inside a diagonal corner rail).
+export function pointInPoly(pts, x, z) {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const xi = pts[i][0], zi = pts[i][1];
+    const xj = pts[j][0], zj = pts[j][1];
+    // Treat points on an edge as inside
+    const cross = (x - xi) * (zj - zi) - (z - zi) * (xj - xi);
+    if (Math.abs(cross) < 1e-9 && x >= Math.min(xi, xj) - 1e-9 && x <= Math.max(xi, xj) + 1e-9 && z >= Math.min(zi, zj) - 1e-9 && z <= Math.max(zi, zj) + 1e-9) return true;
+    if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
 export function sampleSurface(hole, x, z) {
   let found = null;
   // Priority: boost / sand / ramp over base turf
   for (const s of hole.surfaces) {
-    const hw = s.w * 0.5;
-    const hd = s.d * 0.5;
-    if (x >= s.x - hw && x <= s.x + hw && z >= s.z - hd && z <= s.z + hd) {
+    let inside;
+    if (s.poly) {
+      inside = pointInPoly(s.poly, x, z);
+    } else {
+      const hw = s.w * 0.5;
+      const hd = s.d * 0.5;
+      inside = x >= s.x - hw && x <= s.x + hw && z >= s.z - hd && z <= s.z + hd;
+    }
+    if (inside) {
       if (!found || (s.type !== "turf" && found.type === "turf")) {
         found = s;
       }

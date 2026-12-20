@@ -80,6 +80,11 @@ export const HOLES = [
     surfaces: [
       { x: -5.5, z: 1.0, w: 4.6, d: 13.6, type: "turf", y: 0 },
       { x: 1.8, z: -4.5, w: 12.6, d: 4.6, type: "turf", y: 0 },
+      // v1.4.3: corner patch inside the marble diagonal rail at the bottom-left bend.
+      // The vertical lane turf stops at z=-5.8 and the cross lane starts at x=-4.5, which left a
+      // dark-lawn pocket (false OUT OF BOUNDS). Patch overlaps both lanes by 0.15 and runs to the
+      // wall centrelines and the diagonal centreline from (-7.8,-4.2) to (-5.2,-6.8).
+      { type: "turf", y: 0, x: -5.35, z: -6.225, w: 2.0, d: 1.15, poly: [[-6.35, -5.65], [-5.2, -6.8], [-4.35, -6.8], [-4.35, -5.65], [-6.35, -5.65]] },
     ],
     walls: [
       ...polyWalls([

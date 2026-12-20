@@ -578,6 +578,24 @@ function loadHole(idx) {
       mesh.position.y = -0.24;
       mesh.receiveShadow = true;
       holeGroup.add(mesh);
+    } else if (s.poly) {
+      // v1.4.3: polygon turf patch (corner fill) with world-space checker UVs
+      const sh = new THREE.Shape();
+      sh.moveTo(s.poly[0][0], -s.poly[0][1]);
+      for (let i = 1; i < s.poly.length; i++) sh.lineTo(s.poly[i][0], -s.poly[i][1]);
+      sh.closePath();
+      const geo = new THREE.ExtrudeGeometry(sh, { depth: 0.24, bevelEnabled: false });
+      geo.rotateX(-Math.PI / 2);
+      {
+        const pos = geo.attributes.position, uv = geo.attributes.uv;
+        for (let vi = 0; vi < pos.count; vi++) uv.setXY(vi, pos.getX(vi) / tileWorld, -pos.getZ(vi) / tileWorld);
+        uv.needsUpdate = true;
+        if (tex) { tex.repeat.set(1, 1); tex.offset.set(0, 0); }
+      }
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.y = (s.y || 0) - 0.24;
+      mesh.receiveShadow = true;
+      holeGroup.add(mesh);
     } else {
       const thickness = s.type === "turf" ? 0.24 + (s.y || 0) : 0.06;
       const geo = new THREE.BoxGeometry(s.w, thickness, s.d);
